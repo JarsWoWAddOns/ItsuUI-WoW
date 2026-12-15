@@ -312,6 +312,7 @@ local function CreateMainFrame()
         DB.position.point, DB.position.x, DB.position.y = point, x, y
         ns.RefreshPanel(PANEL)
     end)
+    ns.AddDragTab(mainFrame, PANEL)
 end
 
 local function FullRefresh()
@@ -350,7 +351,7 @@ eventFrame:SetScript("OnEvent", function(_, event)
     end
 end)
 
-ns.RegisterPanel(60, PANEL, function(b)
+ns.RegisterPanel(40.6, PANEL, function(b)
     b:Text(function()
         if not current then return "This spec has no class resource to show." end
         return "Showing: " .. current.name
@@ -389,7 +390,7 @@ ns.RegisterPanel(60, PANEL, function(b)
         if mainFrame then ApplyPosition() end
         ns.RefreshPanel(PANEL)
     end } })
-end)
+end, "Unit Frames")
 
 SLASH_JARSRESOURCECOUNTER1 = "/jrc"
 SlashCmdList["JARSRESOURCECOUNTER"] = function() ns.OpenConfig(PANEL) end

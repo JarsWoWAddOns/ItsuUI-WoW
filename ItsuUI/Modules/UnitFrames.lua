@@ -1997,15 +1997,21 @@ function SetupFrames()
             RepositionPartyFrames()
         end
 
+        local TAB = { player = "Player", target = "Target", focus = "Focus", tot = "Target of Target", pet = "Pet" }
         for key, f in pairs({ player = playerFrame, target = targetFrame, focus = focusFrame, tot = targetTargetFrame, pet = petFrame }) do
             f.key = key
             ApplyFrameLayout(f)
+            f.dragTab = f.dragTab or ns.AddDragTab(f, TAB[key])
         end
         for i = 1, 4 do
             if partyFrames[i] then
                 partyFrames[i].key = "party"
                 ApplyFrameLayout(partyFrames[i])
             end
+        end
+        -- the rest hang off party 1
+        if partyFrames[1] then
+            partyFrames[1].dragTab = partyFrames[1].dragTab or ns.AddDragTab(partyFrames[1], "Party")
         end
 
         SetFrameEnabled(playerFrame, JarUnitFramesDB.showPlayerFrame)
@@ -2181,7 +2187,7 @@ local SIDES = { { "Above", "above" }, { "Below", "below" }, { "Left", "left" }, 
 
 local function Pct(v) return string.format("%.0f%%", v * 100) end
 
-ns.RegisterPanel(30.1, "All Frames", function(b)
+ns.RegisterPanel(40.1, "All Frames", function(b)
     local DB = JarUnitFramesDB
 
     b:Header("Text")
@@ -2241,7 +2247,7 @@ for i, preset in ipairs(DEBUFF_FILTER_PRESETS) do FILTERS[i] = { preset.label, p
 
 for i, page in ipairs(PAGES) do
     local key = page.key
-    ns.RegisterPanel(30.1 + i / 100, page.title, function(b)
+    ns.RegisterPanel(40.1 + i / 100, page.title, function(b)
         local DB = JarUnitFramesDB
 
         local function Slider(text, minV, maxV, step, dbKey, fmt, round)

@@ -11,8 +11,10 @@ local WHITE = "Interface\\Buttons\\WHITE8X8"
 local STYLE = {
     bg = { 0.10, 0.10, 0.12, 0.92 },
     border = { 0.25, 0.25, 0.28, 1 },
-    title = { 1.0, 0.82, 0.0 },
-    dim = { 0.6, 0.6, 0.6 },
+    -- title = { 1.0, 0.82, 0.0 },
+    title = { 1.0, 0.70, 0.36 },
+    head = { 0.96, 0.96, 0.97 },
+    dim = { 0.6, 0.6, 0.64 },
 }
 
 -- mode: buy, buyback, train, mail (inbox) or letter (one open mail). focus: list, menu or bags (pad only)
@@ -20,11 +22,23 @@ local STYLE = {
 local S = { mode = nil, blizz = nil, entries = {}, menu = {}, offset = 0, cur = 1, mcur = 1, focus = "list",
     mail = nil, letter = {}, sending = false }
 local BODY_MAX = 200
+-- escape menu fonts, made on first open
+local gmFont, gmFontHi
 
+-- glass now, same as the config window
 local function Backdrop(f)
-    f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
-    f:SetBackdropColor(unpack(STYLE.bg))
-    f:SetBackdropBorderColor(unpack(STYLE.border))
+    -- f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 2 })
+    -- f:SetBackdropColor(unpack(STYLE.bg))
+    -- f:SetBackdropBorderColor(unpack(STYLE.border))
+    ns.Glass(f, 0.84, "round", true)
+end
+
+-- rounded hover chip under a row
+local function Hover(f)
+    local t = ns.Shape(f, "round", "BACKGROUND", 1, 1, 1, 0.06)
+    t:SetAllPoints()
+    t:Hide()
+    return t
 end
 
 local function Text(parent, size, layer)
@@ -49,9 +63,9 @@ panel:EnableMouse(true)
 panel:EnableMouseWheel(true)
 Backdrop(panel)
 
-local title = Text(panel, 16)
-title:SetPoint("TOPLEFT", PAD, -PAD)
-title:SetTextColor(unpack(STYLE.title))
+local title = Text(panel, 17)
+title:SetPoint("TOPLEFT", PAD + 2, -PAD)
+title:SetTextColor(unpack(STYLE.head))
 local sub = Text(panel, 12)
 sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
 sub:SetTextColor(unpack(STYLE.dim))
@@ -422,10 +436,7 @@ for i = 1, ROWS do
     r:SetSize(LIST_W - PAD * 2 - 6, ROW_H - 2)
     r:SetPoint("TOPLEFT", PAD, -(PAD + HEAD + (i - 1) * ROW_H))
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    r.hover = r:CreateTexture(nil, "BACKGROUND")
-    r.hover:SetAllPoints()
-    r.hover:SetColorTexture(1, 1, 1, 0.07)
-    r.hover:Hide()
+    r.hover = Hover(r)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(ROW_H - 8, ROW_H - 8)
     r.icon:SetPoint("LEFT", 2, 0)
@@ -461,10 +472,7 @@ local function MenuButton(i)
     b = CreateFrame("Button", nil, menu)
     b:SetSize(MENU_W - 16, 28)
     b:SetPoint("TOPLEFT", 8, -8 - (i - 1) * 30)
-    b.hover = b:CreateTexture(nil, "BACKGROUND")
-    b.hover:SetAllPoints()
-    b.hover:SetColorTexture(1, 1, 1, 0.07)
-    b.hover:Hide()
+    b.hover = Hover(b)
     b.label = Text(b, 13)
     b.label:SetPoint("LEFT", 6, 0)
     b.value = Text(b, 11)
@@ -786,6 +794,10 @@ end)
 
 ns.OnShared(function()
     for _, fs in ipairs({ title, sub, money, empty, body }) do fs:SetFont(ns.GetFont(), fs.size, "") end
+    if gmFont then
+        gmFont:SetFont(ns.GetFont(), 15, "")
+        gmFontHi:SetFont(ns.GetFont(), 15, "")
+    end
     for _, r in ipairs(rows) do
         for _, fs in ipairs({ r.name, r.info, r.price }) do fs:SetFont(ns.GetFont(), fs.size, "") end
     end
@@ -796,7 +808,7 @@ ns.OnShared(function()
 end)
 
 -- escape menu -----------------------------------------------------------------
--- same flat look as the rest. only the art changes, the buttons stay blizzards own so
+-- glass like the rest. only the art changes, the buttons stay blizzards own so
 -- Log Out, Exit and Edit Mode never run from our code
 
 local gmSkin, gmTitle
@@ -807,36 +819,59 @@ local function SkinGameMenu()
     if not gmSkin then
         if f.Border then f.Border:SetAlpha(0) end
         if f.Header then f.Header:SetAlpha(0) end
-        gmSkin = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        gmSkin = CreateFrame("Frame", nil, f)
         gmSkin.ignoreInLayout = true
         gmSkin:SetAllPoints()
         gmSkin:SetFrameLevel(f:GetFrameLevel())
         Backdrop(gmSkin)
-        gmTitle = Text(gmSkin, 16)
+        gmTitle = Text(gmSkin, 18)
         gmTitle:SetPoint("TOP", 0, -16)
-        gmTitle:SetTextColor(unpack(STYLE.title))
+        gmTitle:SetTextColor(unpack(STYLE.head))
         gmTitle:SetText(MAINMENU_BUTTON or "Game Menu")
+        local rule = gmSkin:CreateTexture(nil, "BORDER")
+        rule:SetHeight(1)
+        rule:SetPoint("TOPLEFT", 12, -44)
+        rule:SetPoint("TOPRIGHT", -12, -44)
+        rule:SetColorTexture(1, 1, 1, 0.06)
+        -- font objects so blizzards hover swap doesnt put the old font back
+        gmFont = CreateFont("ItsuUIGameMenuFont")
+        gmFontHi = CreateFont("ItsuUIGameMenuFontHi")
     end
+    gmFont:SetFont(ns.GetFont(), 15, "")
+    gmFont:SetTextColor(0.90, 0.90, 0.92)
+    gmFontHi:SetFont(ns.GetFont(), 15, "")
+    gmFontHi:SetTextColor(1, 0.70, 0.36)
     for b in f.buttonPool:EnumerateActive() do
         for _, part in ipairs({ "Left", "Center", "Right" }) do
             if b[part] then b[part]:SetAlpha(0) end
         end
         local hl = b:GetHighlightTexture()
         if hl then hl:SetAlpha(0) end
-        local fs = b:GetFontString()
-        if fs then fs:SetFont(ns.GetFont(), 15, "") end
-        local hover = gmHover[b]
-        if not hover then
-            hover = b:CreateTexture(nil, "BACKGROUND")
-            hover:SetPoint("TOPLEFT", 0, -3)
-            hover:SetPoint("BOTTOMRIGHT", 0, 3)
-            hover:SetColorTexture(1, 1, 1, 0.07)
-            gmHover[b] = hover
+        -- local fs = b:GetFontString()
+        -- if fs then fs:SetFont(ns.GetFont(), 15, "") end
+        b:SetNormalFontObject(gmFont)
+        b:SetHighlightFontObject(gmFontHi)
+        -- every button is a faint glass chip, hover warms it up
+        local chip = gmHover[b]
+        if not chip then
+            chip = {
+                fill = ns.Shape(b, "round", "BACKGROUND", 1, 1, 1, 0.04),
+                line = ns.Shape(b, "roundline", "BORDER", 1, 1, 1, 0.06),
+            }
+            for _, t in pairs(chip) do
+                t:SetPoint("TOPLEFT", 0, -2)
+                t:SetPoint("BOTTOMRIGHT", 0, 2)
+            end
+            gmHover[b] = chip
         end
-        hover:Hide()
+        local function Paint(on)
+            chip.fill:SetVertexColor(1, on and 0.55 or 1, on and 0 or 1, on and 0.16 or 0.04)
+            chip.line:SetVertexColor(1, on and 0.67 or 1, on and 0.31 or 1, on and 0.7 or 0.06)
+        end
+        Paint(false)
         -- AddButton resets OnEnter/OnLeave every time the menu opens, so these go back on each time
-        b:HookScript("OnEnter", function() hover:Show() end)
-        b:HookScript("OnLeave", function() hover:Hide() end)
+        b:HookScript("OnEnter", function() Paint(true) end)
+        b:HookScript("OnLeave", function() Paint(false) end)
     end
 end
 

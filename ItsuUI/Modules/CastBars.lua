@@ -478,7 +478,7 @@ local function HideBlizzardCastbars()
     end
 end
 
-ns.RegisterPanel(40, "Cast Bars", function(b)
+ns.RegisterPanel(40.5, "Cast Bars", function(b)
     b:Header("Player")
     b:Slider("Vertical Position", -500, 500, 5,
         function() return JarsCastbarDB.playerY end,
@@ -503,7 +503,7 @@ ns.RegisterPanel(40, "Cast Bars", function(b)
         ToggleTargetCastbar(true)
         b:Refresh()
     end, 160 } })
-end)
+end, "Unit Frames")
 
 SLASH_JARSCASTBAR1 = "/jarscastbar"
 SLASH_JARSCASTBAR2 = "/jcb"

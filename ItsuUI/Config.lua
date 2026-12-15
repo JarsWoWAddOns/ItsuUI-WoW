@@ -4,9 +4,15 @@
 local _, ns = ...
 local UI = ns.UI
 
-local WINDOW_W, WINDOW_H = 760, 660
-local SIDEBAR_W = 150
-local CONTENT_W = 540
+-- local WINDOW_W, WINDOW_H = 760, 660
+-- local SIDEBAR_W = 150
+-- local CONTENT_W = 540
+local WINDOW_W, WINDOW_H = 800, 680
+local SIDEBAR_W = 176
+local CONTENT_W = 564
+-- padding inside a section card
+local CARD_PAD = 16
+local TEXT_SIZE = 13
 -- minimap button + title bar icon
 local CONFIG_ICON = "Interface\\AddOns\\ItsuUI\\textures\\icon.tga"
 
@@ -23,9 +29,24 @@ end
 local Builder = {}
 Builder.__index = Builder
 
+-- width a widget gets, less inside a card
+function Builder:W()
+    return CONTENT_W - 2 * (self.inset or 0)
+end
+
 function Builder:Place(widget, height)
-    widget:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, self.y)
+    widget:SetPoint("TOPLEFT", self.content, "TOPLEFT", self.inset or 0, self.y)
     self.y = self.y - height
+    self.content:SetHeight(math.abs(self.y) + 20)
+end
+
+-- close the open section card, its height is known now
+function Builder:CloseCard()
+    local card = self.card
+    if not card then return end
+    self.y = self.y - 10
+    card:SetHeight(card.top - self.y)
+    self.card, self.inset = nil, 0
     self.content:SetHeight(math.abs(self.y) + 20)
 end
 
@@ -43,31 +64,68 @@ function Builder:Refresh()
     self.refreshing = false
 end
 
+-- pad stops + search hits. act is X, left / right the d-pad sideways
+function Builder:Find(frame, label, item, note)
+    self.found[#self.found + 1] = { frame = frame, label = label, header = self.header, item = item, note = note }
+end
+
+function Builder:Item(frame, label, act, left, right)
+    local it = { frame = frame, act = act, left = left, right = right }
+    self.items[#self.items + 1] = it
+    self:Find(frame, label, it)
+    return it
+end
+
 function Builder:Custom(height)
     local f = CreateFrame("Frame", nil, self.content)
-    f:SetSize(CONTENT_W, height)
+    f:SetSize(self:W(), height)
     self:Place(f, height)
     return f
 end
 
+-- function Builder:Header(text)
+--     self:Spacer(10)
+--     local f = self:Custom(26)
+--     local label = NewLabel(f, 10, UI.textDim)
+--     label:SetPoint("LEFT", 0, 0)
+--     label:SetText(string.upper(text))
+--     local line = f:CreateTexture(nil, "ARTWORK")
+--     line:SetHeight(1)
+--     line:SetPoint("LEFT", label, "RIGHT", 8, 0)
+--     line:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+--     line:SetColorTexture(UI.border[1], UI.border[2], UI.border[3], 0.5)
+--     return f
+-- end
+
+-- every header starts a card, everything after it sits inside til the next one
 function Builder:Header(text)
-    self:Spacer(10)
-    local f = self:Custom(26)
+    self:CloseCard()
+    self:Spacer(self.y == 0 and 2 or 12)
+    local card = CreateFrame("Frame", nil, self.content)
+    card:SetPoint("TOPLEFT", 0, self.y)
+    card:SetWidth(CONTENT_W)
+    -- under the widgets, they sit one level up on content
+    card:SetFrameLevel(self.content:GetFrameLevel())
+    local fill = ns.Shape(card, "round", "BACKGROUND", 1, 1, 1, 0.035)
+    fill:SetAllPoints()
+    local line = ns.Shape(card, "roundline", "BORDER", 1, 1, 1, 0.06)
+    line:SetAllPoints()
+    card.top = self.y
+    self.card, self.inset = card, CARD_PAD
+    self:Spacer(12)
+    local f = self:Custom(22)
     local label = NewLabel(f, 10, UI.textDim)
-    label:SetPoint("LEFT", 0, 0)
+    label:SetPoint("TOPLEFT", 0, 0)
     label:SetText(string.upper(text))
-    local line = f:CreateTexture(nil, "ARTWORK")
-    line:SetHeight(1)
-    line:SetPoint("LEFT", label, "RIGHT", 8, 0)
-    line:SetPoint("RIGHT", f, "RIGHT", 0, 0)
-    line:SetColorTexture(UI.border[1], UI.border[2], UI.border[3], 0.5)
+    self.header = text
+    self:Find(f, text)
     return f
 end
 
 -- text can be a string or a function that gets re-read on refresh
 function Builder:Text(text, color)
     local f = self:Custom(20)
-    local label = NewLabel(f, 11, color or UI.textDim)
+    local label = NewLabel(f, 12, color or UI.textDim)
     label:SetPoint("LEFT", 0, 0)
     label:SetPoint("RIGHT", 0, 0)
     label:SetJustifyH("LEFT")
@@ -84,69 +142,82 @@ end
 -- wrapped text, as tall as it needs to be
 function Builder:Note(text, color)
     local f = CreateFrame("Frame", nil, self.content)
-    local label = NewLabel(f, 11, color or UI.textDim)
+    local label = NewLabel(f, 12, color or UI.textDim)
     label:SetPoint("TOPLEFT", 0, -2)
-    label:SetWidth(CONTENT_W)
+    label:SetWidth(self:W())
     label:SetJustifyH("LEFT")
     label:SetText(text)
     local h = math.max(20, math.ceil(label:GetStringHeight()) + 8)
-    f:SetSize(CONTENT_W, h)
+    f:SetSize(self:W(), h)
     self:Place(f, h)
+    self:Find(f, text, nil, true)
     return f
 end
 
+-- on/off switch on the right, the whole row is the click
 function Builder:Check(text, get, set)
-    local f = self:Custom(26)
+    local f = self:Custom(32)
     local box = CreateFrame("Button", nil, f)
-    box:SetSize(18, 18)
-    box:SetPoint("LEFT", 0, 0)
-    local bg = box:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    local mark = box:CreateTexture(nil, "OVERLAY")
-    mark:SetSize(12, 12)
-    mark:SetPoint("CENTER")
-    mark:SetColorTexture(unpack(UI.accent))
-    local label = NewLabel(f, 11, UI.text)
-    label:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    box:SetAllPoints()
+    local track = ns.Shape(box, "round", "ARTWORK")
+    track:SetSize(36, 20)
+    track:SetPoint("RIGHT", 0, 0)
+    local knob = ns.Shape(box, "circle", "OVERLAY")
+    knob:SetSize(14, 14)
+    local label = NewLabel(f, TEXT_SIZE, UI.text)
+    label:SetPoint("LEFT", 0, 0)
     label:SetText(text)
+    local line = f:CreateTexture(nil, "BACKGROUND")
+    line:SetHeight(1)
+    line:SetPoint("BOTTOMLEFT")
+    line:SetPoint("BOTTOMRIGHT")
+    line:SetColorTexture(1, 1, 1, 0.04)
 
     local function Sync()
         local on = get() and true or false
-        mark:SetShown(on)
+        knob:ClearAllPoints()
         if on then
-            bg:SetColorTexture(UI.accentDim[1], UI.accentDim[2], UI.accentDim[3], 0.3)
+            track:SetVertexColor(0.85, 0.48, 0.08, 1)
+            knob:SetVertexColor(1, 0.95, 0.88, 1)
+            knob:SetPoint("RIGHT", track, "RIGHT", -3, 0)
         else
-            bg:SetColorTexture(unpack(UI.checkOff))
+            track:SetVertexColor(1, 1, 1, 0.12)
+            knob:SetVertexColor(0.55, 0.55, 0.58, 1)
+            knob:SetPoint("LEFT", track, "LEFT", 3, 0)
         end
     end
+    box:SetScript("OnEnter", function() label:SetTextColor(1, 1, 1) end)
+    box:SetScript("OnLeave", function() label:SetTextColor(unpack(UI.text)) end)
     box:SetScript("OnClick", function()
         set(not get())
         Sync()
     end)
     self:OnRefresh(Sync)
     Sync()
+    local function Flip() box:Click() end
+    self:Item(f, text, Flip, Flip, Flip)
     return f
 end
 
 function Builder:Slider(text, minVal, maxVal, step, get, set, fmt)
     local builder = self
-    local f = self:Custom(46)
+    local f = self:Custom(50)
     fmt = fmt or function(v) return tostring(v) end
 
-    local label = NewLabel(f, 11, UI.text)
+    local label = NewLabel(f, TEXT_SIZE, UI.text)
     label:SetPoint("TOPLEFT", 0, 0)
     label:SetText(text)
-    local value = NewLabel(f, 11, UI.accent)
+    local value = NewLabel(f, TEXT_SIZE, { 1, 0.70, 0.36, 1 })
     value:SetPoint("TOPRIGHT", 0, 0)
 
     local track = f:CreateTexture(nil, "BACKGROUND")
-    track:SetHeight(4)
-    track:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -10)
+    track:SetHeight(6)
+    track:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -12)
     track:SetPoint("RIGHT", f, "RIGHT", 0, 0)
-    track:SetColorTexture(unpack(UI.sliderBg))
+    track:SetColorTexture(1, 1, 1, 0.08)
 
     local fill = f:CreateTexture(nil, "ARTWORK")
-    fill:SetHeight(4)
+    fill:SetHeight(6)
     fill:SetPoint("LEFT", track, "LEFT")
     fill:SetColorTexture(unpack(UI.sliderFill))
 
@@ -157,10 +228,15 @@ function Builder:Slider(text, minVal, maxVal, step, get, set, fmt)
     slider:SetValueStep(step)
     slider:SetObeyStepOnDrag(true)
 
+    -- round thumb with a soft halo
     local thumb = slider:GetThumbTexture() or slider:CreateTexture(nil, "OVERLAY")
-    thumb:SetSize(14, 14)
-    thumb:SetColorTexture(unpack(UI.accent))
+    thumb:SetTexture(ns.UI_TEX .. "circle")
+    thumb:SetSize(16, 16)
+    thumb:SetVertexColor(1, 0.60, 0.18, 1)
     slider:SetThumbTexture(thumb)
+    local halo = ns.Shape(slider, "circle", "ARTWORK", 1, 0.55, 0, 0.25)
+    halo:SetSize(24, 24)
+    halo:SetPoint("CENTER", thumb, "CENTER")
     if slider.NineSlice then slider.NineSlice:Hide() end
     if slider.Background then slider.Background:Hide() end
 
@@ -185,41 +261,43 @@ function Builder:Slider(text, minVal, maxVal, step, get, set, fmt)
     self.refreshing = true
     slider:SetValue(get())
     self.refreshing = false
+
+    -- pad: about 40 presses end to end, hold L2 for single steps
+    local function Nudge(dir)
+        return function()
+            local span = (maxVal - minVal) / step
+            local d = step * ((IsShiftKeyDown() or span <= 40) and 1 or math.floor(span / 40))
+            slider:SetValue(math.max(minVal, math.min(maxVal, slider:GetValue() + dir * d)))
+        end
+    end
+    self:Item(f, text, nil, Nudge(-1), Nudge(1)).slider = true
     return f
 end
 
 function Builder:Dropdown(text, getText, setupMenu)
-    local f = self:Custom(52)
-    local label = NewLabel(f, 11, UI.text)
+    local f = self:Custom(56)
+    local label = NewLabel(f, TEXT_SIZE, UI.text)
     label:SetPoint("TOPLEFT", 0, 0)
     label:SetText(text)
     local dd = CreateFrame("DropdownButton", nil, f, "WowStyle1DropdownTemplate")
-    dd:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -6)
-    dd:SetWidth(CONTENT_W)
+    dd:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -8)
+    dd:SetWidth(self:W())
     dd:SetDefaultText(getText())
     dd:SetupMenu(setupMenu)
     self:OnRefresh(function()
         dd:GenerateMenu()
         dd:SetDefaultText(getText())
     end)
+    -- blizzards menu cant be walked with the pad, ns.PickList redraws it as a plain list
+    local builder = self
+    self:Item(f, text, function() ns.PickList(text, setupMenu, dd, builder) end)
     return f
 end
 
+-- rounded button. fill alpha moves on hover / press
+-- lives in Core now so the other windows can use it too
 function Builder:NewButton(parent, text, width, height, onClick)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    btn:SetSize(width, height)
-    btn:SetBackdrop(ns.BACKDROP)
-    btn:SetBackdropColor(unpack(UI.btnNormal))
-    btn:SetBackdropBorderColor(unpack(UI.border))
-    btn.label = NewLabel(btn, 11, UI.accent)
-    btn.label:SetPoint("CENTER")
-    btn.label:SetText(text)
-    btn:SetScript("OnEnter", function(s) s:SetBackdropColor(unpack(UI.btnHover)) end)
-    btn:SetScript("OnLeave", function(s) s:SetBackdropColor(unpack(UI.btnNormal)) end)
-    btn:SetScript("OnMouseDown", function(s) s:SetBackdropColor(unpack(UI.btnPress)) end)
-    btn:SetScript("OnMouseUp", function(s) s:SetBackdropColor(unpack(UI.btnHover)) end)
-    btn:SetScript("OnClick", onClick)
-    return btn
+    return ns.Button(parent, text, width, height, onClick, TEXT_SIZE)
 end
 
 -- row of buttons, list = { {text, fn}, {text, fn} }
@@ -232,54 +310,76 @@ function Builder:Buttons(list)
         btn:SetPoint("LEFT", x, 0)
         x = x + width + 8
         if item.key then f[item.key] = btn end
+        self:Item(btn, item[1], function() btn:Click() end)
     end
     return f
 end
 
 -- radio style row, options = { {label, value}, ... }
 function Builder:Toggle(text, options, get, set)
-    local f = self:Custom(34)
-    local label = NewLabel(f, 11, UI.text)
+    local f = self:Custom(40)
+    local label = NewLabel(f, TEXT_SIZE, UI.text)
     label:SetPoint("LEFT", 0, 0)
     label:SetText(text)
+
+    -- segmented control: dark well, the picked one is a filled amber pill
+    local well = CreateFrame("Frame", nil, f)
+    well:SetPoint("LEFT", 180, 0)
+    well:SetSize(#options * 100 + 6, 34)
+    local wf = ns.Shape(well, "round", "BACKGROUND", 0, 0, 0, 0.35)
+    wf:SetAllPoints()
+    local wl = ns.Shape(well, "roundline", "BORDER", 1, 1, 1, 0.06)
+    wl:SetAllPoints()
 
     local btns = {}
     local function Sync()
         for _, b in ipairs(btns) do
-            if b.value == get() then
-                b:SetBackdropColor(UI.accentDim[1], UI.accentDim[2], UI.accentDim[3], 0.4)
-                b.label:SetTextColor(unpack(UI.accent))
-            else
-                b:SetBackdropColor(unpack(UI.btnNormal))
-                b.label:SetTextColor(unpack(UI.textDim))
-            end
+            local on = b.value == get()
+            b.fill:SetVertexColor(0.85, 0.48, 0.08, on and 1 or 0)
+            b.label:SetTextColor(on and 0.10 or 0.66, on and 0.07 or 0.66, on and 0.02 or 0.69)
         end
     end
-    local x = 180
+    local x = 3
     for _, opt in ipairs(options) do
-        local b = self:NewButton(f, opt[1], 100, 26, function()
+        local b = self:NewButton(well, opt[1], 100, 28, function()
             set(opt[2])
             Sync()
         end)
         b.value = opt[2]
         b:SetPoint("LEFT", x, 0)
+        b.line:Hide()
         -- no hover color on these, it fights the selected state
         b:SetScript("OnEnter", nil)
         b:SetScript("OnLeave", nil)
         b:SetScript("OnMouseDown", nil)
         b:SetScript("OnMouseUp", nil)
         btns[#btns + 1] = b
-        x = x + 106
+        x = x + 100
     end
     self:OnRefresh(Sync)
     Sync()
+    local function Step(d, wrap)
+        return function()
+            local i = 1
+            for k, opt in ipairs(options) do
+                if opt[2] == get() then i = k end
+            end
+            i = i + d
+            if wrap then i = (i - 1) % #options + 1 end
+            if options[i] then
+                set(options[i][2])
+                Sync()
+            end
+        end
+    end
+    self:Item(f, text, Step(1, true), Step(-1), Step(1))
     return f
 end
 
 -- click to go to the next value, options = { {label, value}, ... }
 function Builder:Cycle(text, options, get, set)
     local f = self:Custom(32)
-    local label = NewLabel(f, 11, UI.text)
+    local label = NewLabel(f, TEXT_SIZE, UI.text)
     label:SetPoint("LEFT", 0, 0)
     label:SetText(text)
 
@@ -303,19 +403,32 @@ function Builder:Cycle(text, options, get, set)
     btn:SetPoint("LEFT", 180, 0)
     self:OnRefresh(Sync)
     Sync()
+    local function Back()
+        local cur, i = get(), 1
+        for k, opt in ipairs(options) do
+            if opt[2] == cur then i = (k - 2) % #options + 1 end
+        end
+        set(options[i][2])
+        Sync()
+    end
+    local function Next() btn:Click() end
+    self:Item(f, text, Next, Back, Next)
     return f
 end
 
 function Builder:NewEditBox(parent, width, height)
-    local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+    local box = CreateFrame("EditBox", nil, parent)
     box:SetSize(width, height)
     box:SetFontObject(ChatFontNormal)
     box:SetAutoFocus(false)
     box:SetMaxLetters(50)
-    box:SetTextInsets(8, 8, 0, 0)
-    box:SetBackdrop(ns.BACKDROP)
-    box:SetBackdropColor(unpack(UI.sliderBg))
-    box:SetBackdropBorderColor(unpack(UI.border))
+    box:SetTextInsets(10, 10, 0, 0)
+    local fill = ns.Shape(box, "round", "BACKGROUND", 0, 0, 0, 0.30)
+    fill:SetAllPoints()
+    local line = ns.Shape(box, "roundline", "BORDER", 1, 1, 1, 0.10)
+    line:SetAllPoints()
+    box:SetScript("OnEditFocusGained", function() line:SetVertexColor(1, 0.60, 0.18, 0.8) end)
+    box:SetScript("OnEditFocusLost", function() line:SetVertexColor(1, 1, 1, 0.10) end)
     box:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
     box:SetScript("OnEnterPressed", function(s) s:ClearFocus() end)
     return box
@@ -324,7 +437,7 @@ end
 -- label + text box, get is re-read on refresh
 function Builder:Input(text, get)
     local f = self:Custom(34)
-    local label = NewLabel(f, 11, UI.text)
+    local label = NewLabel(f, TEXT_SIZE, UI.text)
     label:SetPoint("LEFT", 0, 0)
     label:SetText(text)
     local box = self:NewEditBox(f, 340, 26)
@@ -332,6 +445,7 @@ function Builder:Input(text, get)
     box:SetText(get() or "")
     self:OnRefresh(function() box:SetText(get() or "") end)
     f.box = box
+    self:Item(f, text, function() box:SetFocus() end)
     return f
 end
 
@@ -352,6 +466,8 @@ end
 -------------------------------------------------------------------------------
 local window, activeTab
 local tabs = {}
+local nav = { i = 1 } -- pad cursor, index into the open page's visible items
+local overlay, search, flash
 
 -- sidebar rows, a group only lists its pages while one of them is open
 local sideRows, openGroup = {}, nil
@@ -361,17 +477,30 @@ local function LayoutSidebar()
         local show = r.head or not r.group or r.group == openGroup
         r.frame:SetShown(show)
         if show then
-            r.frame:SetPoint("TOPLEFT", 0, -6 - row * 30)
+            -- r.frame:SetPoint("TOPLEFT", 10, -12 - row * 34)
+            r.frame:SetPoint("TOPLEFT", 10, -52 - row * 34) -- search box on top
             row = row + 1
         end
-        if r.head then r.frame.label:SetText((r.group == openGroup and "- " or "+ ") .. r.group) end
+        if r.head then r.frame.label:SetText((r.group == openGroup and "-  " or "+  ") .. string.upper(r.group)) end
     end
 end
 
+local function EnsureBuilt(tab)
+    if tab.builder then return false end
+    local content = CreateFrame("Frame", nil, tab.scroll)
+    content:SetSize(CONTENT_W, 1)
+    tab.scroll:SetScrollChild(content)
+    tab.builder = setmetatable({ content = content, y = 0, refreshers = {}, items = {}, found = {} }, Builder)
+    tab.info.build(tab.builder)
+    tab.builder:CloseCard()
+    return true
+end
+
 local function ShowTab(tab)
+    if overlay and overlay:IsShown() then overlay:Hide() end
     if activeTab then
         activeTab.panel:Hide()
-        activeTab.button.bg:SetColorTexture(0, 0, 0, 0)
+        activeTab.button.bg:SetVertexColor(1, 0.55, 0, 0)
         activeTab.button.label:SetTextColor(unpack(UI.text))
     end
     activeTab = tab
@@ -379,20 +508,311 @@ local function ShowTab(tab)
         openGroup = tab.info.group
         LayoutSidebar()
     end
-    tab.button.bg:SetColorTexture(UI.accentDim[1], UI.accentDim[2], UI.accentDim[3], 0.4)
-    tab.button.label:SetTextColor(unpack(UI.accent))
+    -- picked page: tinted pill, warm text
+    tab.button.bg:SetVertexColor(1, 0.55, 0, 0.16)
+    tab.button.label:SetTextColor(1, 0.70, 0.36)
 
-    -- build on first look so opening the window stays quick
-    if not tab.builder then
-        local content = CreateFrame("Frame", nil, tab.scroll)
-        content:SetSize(CONTENT_W, 1)
-        tab.scroll:SetScrollChild(content)
-        tab.builder = setmetatable({ content = content, y = 0, refreshers = {} }, Builder)
-        tab.info.build(tab.builder)
-    else
-        tab.builder:Refresh()
-    end
+    -- build on first look so opening the window stays quick. search builds the rest
+    if not EnsureBuilt(tab) then tab.builder:Refresh() end
+    nav.i = 1
     tab.panel:Show()
+end
+
+-- controls on the open page the pad can land on, greyed out rows get skipped
+local function Items()
+    local out = {}
+    if not (activeTab and activeTab.builder) then return out end
+    for _, it in ipairs(activeTab.builder.items) do
+        if it.frame:IsVisible() and it.frame:GetEffectiveAlpha() > 0.5 then out[#out + 1] = it end
+    end
+    return out
+end
+
+local function ScrollTo(frame)
+    local scroll = activeTab.scroll
+    local content = scroll:GetScrollChild()
+    if not (content:GetTop() and frame:GetTop()) then return end
+    local top = content:GetTop() - frame:GetTop()
+    local bottom = content:GetTop() - frame:GetBottom()
+    local cur, h = scroll:GetVerticalScroll(), scroll:GetHeight()
+    if top - 24 < cur then
+        scroll:SetVerticalScroll(math.max(0, top - 24))
+    elseif bottom + 24 > cur + h then
+        scroll:SetVerticalScroll(math.min(scroll:GetVerticalScrollRange(), bottom + 24 - h))
+    end
+end
+
+local function Flash(frame)
+    flash:SetParent(frame)
+    flash:ClearAllPoints()
+    flash:SetPoint("TOPLEFT", frame, "TOPLEFT", -6, 4)
+    flash:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 6, -4)
+    flash:SetFrameLevel(frame:GetFrameLevel() + 3)
+    flash.anim:Stop()
+    flash:Show()
+    flash.anim:Play()
+end
+
+local function Plain(s)
+    return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("\n", " "))
+end
+
+-- header without its "(hint)"
+local function Short(s)
+    return (Plain(s):gsub("%s*%(.*%)%s*$", ""))
+end
+
+-------------------------------------------------------------------------------
+-- List overlay over the page: dropdowns on the pad, and search results
+-------------------------------------------------------------------------------
+local OV_ROWS, OV_ROW_H = 13, 36
+
+local function OverlayPaint()
+    local o = overlay
+    local n = #o.entries
+    o.sel = math.max(1, math.min(o.sel, n))
+    if o.sel <= o.top then
+        o.top = o.sel - 1
+    elseif o.sel > o.top + OV_ROWS then
+        o.top = o.sel - OV_ROWS
+    end
+    o.top = math.max(0, math.min(o.top, n - OV_ROWS))
+    for i, row in ipairs(o.rows) do
+        local e = o.entries[o.top + i]
+        row.entry = e
+        row:SetShown(e ~= nil)
+        if e then
+            row.text:SetText(e.text)
+            row.sub:SetText(e.sub or "")
+            if e.title then
+                row.text:SetTextColor(unpack(UI.textDim))
+            elseif e.on then
+                row.text:SetTextColor(1, 0.70, 0.36)
+            else
+                row.text:SetTextColor(unpack(UI.text))
+            end
+            row.fill:SetVertexColor(1, 0.55, 0, o.top + i == o.sel and 0.10 or 0)
+        end
+    end
+    o.empty:SetShown(n == 0)
+    o.count:SetText(n > OV_ROWS and string.format("%d-%d of %d", o.top + 1, math.min(n, o.top + OV_ROWS), n) or "")
+end
+
+-- titles cant be picked, step over them
+local function OverlayMove(d)
+    local o, n = overlay, #overlay.entries
+    for _ = 1, n do
+        o.sel = (o.sel - 1 + d) % n + 1
+        if not o.entries[o.sel].title then return end
+    end
+end
+
+local function OpenOverlay(title, entries, mode)
+    local o = overlay
+    o.title:SetText(title)
+    o.entries, o.mode, o.top, o.sel = entries, mode, 0, 1
+    if entries[1] and entries[1].title then OverlayMove(1) end
+    for i, e in ipairs(entries) do
+        if e.on then o.sel = i end
+    end
+    o:Show()
+    OverlayPaint()
+end
+
+local function CloseOverlay()
+    overlay:Hide()
+    if overlay.mode == "search" and search:GetText() ~= "" then search:SetText("") end
+end
+
+local function OverlayPick(e)
+    if not e or e.title or not e.pick then return end
+    overlay:Hide()
+    e.pick()
+end
+
+-- run a dropdown's menu builder against a stand in root and keep what it adds.
+-- dividers, scroll mode and tooltips fall through to the no-op
+local function MenuEntries(setupMenu, dd)
+    local list = {}
+    local Root
+    local function Add(depth, e)
+        e.text = string.rep("    ", depth) .. (e.text or "")
+        if not e.pick then e.title = true end
+        list[#list + 1] = e
+        return Root(depth + 1)
+    end
+    Root = function(depth)
+        local r = {}
+        function r:CreateRadio(text, isSel, pick, data)
+            return Add(depth, { text = text, on = isSel and isSel(data), pick = pick and function() pick(data) end })
+        end
+        r.CreateCheckbox = r.CreateRadio
+        function r:CreateButton(text, pick, data)
+            return Add(depth, { text = text, pick = pick and function() pick(data) end })
+        end
+        function r:CreateTitle(text)
+            return Add(depth, { text = text, title = true })
+        end
+        return setmetatable(r, { __index = function() return function() return r end end })
+    end
+    setupMenu(dd, Root(0))
+    return list
+end
+
+function ns.PickList(label, setupMenu, dd, builder)
+    local entries = MenuEntries(setupMenu, dd)
+    for _, e in ipairs(entries) do
+        local pick = e.pick
+        if pick then e.pick = function() pick(); builder:Refresh() end end
+    end
+    OpenOverlay(Short(label), entries, "pick")
+end
+
+-------------------------------------------------------------------------------
+-- Search: every page gets built once, then labels, headers and notes are matched
+-------------------------------------------------------------------------------
+local function Jump(tab, e)
+    search:SetText("")
+    search:ClearFocus()
+    ShowTab(tab)
+    if not e then return end
+    local list = Items()
+    local top = e.frame:GetTop() or 0
+    for i, it in ipairs(list) do
+        if it == e.item or (not e.item and (it.frame:GetTop() or 0) <= top + 1) then
+            nav.i = i
+            break
+        end
+    end
+    -- give the page a frame to lay out before measuring
+    C_Timer.After(0, function()
+        ScrollTo(e.frame)
+        Flash(e.frame)
+        if ns.js and ns.js.PanelChanged then ns.js.PanelChanged() end
+    end)
+end
+
+local function Snip(text, q)
+    local at = text:lower():find(q, 1, true) or 1
+    local s = math.max(1, at - 24)
+    return (s > 1 and "..." or "") .. text:sub(s, s + 64) .. (s + 64 < #text and "..." or "")
+end
+
+local function Search(q)
+    q = q:lower()
+    local out = {}
+    for _, tab in ipairs(tabs) do
+        EnsureBuilt(tab)
+        local page, group = tab.info.name, tab.info.group
+        if page:lower():find(q, 1, true) or (group and group:lower():find(q, 1, true)) then
+            out[#out + 1] = { text = page, sub = group and (group .. "  >  page") or "page", pick = function() Jump(tab) end }
+        end
+        for _, e in ipairs(tab.builder.found) do
+            local text = Plain(e.label)
+            if text:lower():find(q, 1, true) then
+                local where = page
+                if e.header and e.header ~= e.label then where = where .. "  >  " .. Short(e.header) end
+                out[#out + 1] = {
+                    text = e.note and Snip(text, q) or text,
+                    sub = where,
+                    pick = function() Jump(tab, e) end,
+                }
+            end
+        end
+    end
+    return out
+end
+
+-------------------------------------------------------------------------------
+-- Pad: Interact.lua asks Menus.lua's MenuNav, that asks this while the window is up
+-------------------------------------------------------------------------------
+local function PageStep(d)
+    local cur = 1
+    for i, t in ipairs(tabs) do
+        if t == activeTab then cur = i end
+    end
+    ShowTab(tabs[(cur - 1 + d) % #tabs + 1])
+    activeTab.scroll:SetVerticalScroll(0)
+end
+
+local function OverlayKey(key)
+    if key == "PADDUP" then
+        OverlayMove(-1)
+    elseif key == "PADDDOWN" then
+        OverlayMove(1)
+    elseif key == "PADDLEFT" or key == "PADDRIGHT" then
+        -- a page at a time on long lists (fonts)
+        for _ = 1, OV_ROWS - 1 do OverlayMove(key == "PADDLEFT" and -1 or 1) end
+    elseif key == "PAD3" then
+        OverlayPick(overlay.entries[overlay.sel])
+        return
+    elseif key == "PAD2" or key == "PADFORWARD" then
+        CloseOverlay()
+        search:ClearFocus()
+        return
+    end
+    OverlayPaint()
+end
+
+local function G(key) return GetBindingText(key, 1) end
+
+local cfgNav = {
+    Key = function(key)
+        if overlay:IsShown() then return OverlayKey(key) end
+        local list = Items()
+        nav.i = math.max(1, math.min(nav.i, #list))
+        local it = list[nav.i]
+        if key == "PADDUP" and #list > 0 then
+            nav.i = nav.i > 1 and nav.i - 1 or #list
+        elseif key == "PADDDOWN" and #list > 0 then
+            nav.i = nav.i < #list and nav.i + 1 or 1
+        elseif key == "PADDLEFT" then
+            if it and it.left then it.left() end
+        elseif key == "PADDRIGHT" then
+            if it and it.right then it.right() end
+        elseif key == "PAD3" then
+            if it and it.act then it.act() end
+        elseif key == "PADLSHOULDER" or key == "PADRSHOULDER" then
+            PageStep(key == "PADLSHOULDER" and -1 or 1)
+        elseif key == "PAD4" then
+            search:SetFocus()
+            return
+        elseif key == "PAD2" or key == "PADFORWARD" then
+            window:Hide()
+            return
+        end
+        local now = not overlay:IsShown() and Items()[nav.i]
+        if now then ScrollTo(now.frame) end
+    end,
+    Current = function()
+        if overlay:IsShown() then
+            local row = overlay.rows[overlay.sel - overlay.top]
+            return row and row:IsShown() and row or nil
+        end
+        local it = Items()[nav.i]
+        return it and it.frame
+    end,
+    Legend = function()
+        if overlay:IsShown() then
+            return { { "PAD3", "Pick" }, { "PAD2", "Back" }, { "PADDLEFT", G("PADDRIGHT") .. " Page" }, { "NAV", "Move" } }
+        end
+        local it = Items()[nav.i]
+        local list = {}
+        if it and it.act then list[#list + 1] = { "PAD3", "Select" } end
+        if it and it.left then
+            list[#list + 1] = { "PADDLEFT", G("PADDRIGHT") .. (it.slider and (" Adjust, hold " .. G("PADLTRIGGER") .. " for fine") or " Change") }
+        end
+        list[#list + 1] = { "PADLSHOULDER", G("PADRSHOULDER") .. " Page" }
+        list[#list + 1] = { "PAD4", "Search" }
+        list[#list + 1] = { "PAD2", "Close" }
+        list[#list + 1] = { "NAV", "Move" }
+        return list
+    end,
+    Anchor = function() return window end,
+}
+
+function ns.ConfigNav()
+    if window and window:IsShown() then return cfgNav end
 end
 
 local function CreateWindow()
@@ -400,13 +820,12 @@ local function CreateWindow()
 
     table.sort(ns.panelList, function(a, b) return a.order < b.order end)
 
-    local f = CreateFrame("Frame", "JarForeverConfig", UIParent, "BackdropTemplate")
+    local f = CreateFrame("Frame", "JarForeverConfig", UIParent)
     window = f
     f:SetSize(WINDOW_W, WINDOW_H)
     f:SetPoint("CENTER")
-    f:SetBackdrop(ns.BACKDROP)
-    f:SetBackdropColor(unpack(UI.bg))
-    f:SetBackdropBorderColor(unpack(UI.border))
+    -- smoked glass, the world shows through a little
+    ns.Glass(f, 0.84, "round", true)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:SetClampedToScreen(true)
@@ -418,40 +837,79 @@ local function CreateWindow()
     f:Hide()
     tinsert(UISpecialFrames, "JarForeverConfig")
 
-    local titleBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    titleBar:SetHeight(32)
+    local titleBar = CreateFrame("Frame", nil, f)
+    titleBar:SetHeight(48)
     titleBar:SetPoint("TOPLEFT", 0, 0)
     titleBar:SetPoint("TOPRIGHT", 0, 0)
-    titleBar:SetBackdrop(ns.BACKDROP)
-    titleBar:SetBackdropColor(unpack(UI.header))
-    titleBar:SetBackdropBorderColor(unpack(UI.border))
+    local titleLine = titleBar:CreateTexture(nil, "BORDER")
+    titleLine:SetHeight(1)
+    titleLine:SetPoint("BOTTOMLEFT", 1, 0)
+    titleLine:SetPoint("BOTTOMRIGHT", -1, 0)
+    titleLine:SetColorTexture(1, 1, 1, 0.06)
 
-    local titleIcon = titleBar:CreateTexture(nil, "ARTWORK")
-    titleIcon:SetSize(24, 24)
-    titleIcon:SetPoint("LEFT", 8, 0)
+    local iconRing = ns.Shape(titleBar, "circle", "ARTWORK", 1, 0.55, 0, 0.35)
+    iconRing:SetSize(30, 30)
+    iconRing:SetPoint("LEFT", 14, 0)
+    local titleIcon = titleBar:CreateTexture(nil, "ARTWORK", nil, 2)
+    titleIcon:SetSize(26, 26)
+    titleIcon:SetPoint("CENTER", iconRing, "CENTER")
     titleIcon:SetTexture(CONFIG_ICON)
+    ns.RoundIcon(titleIcon)
 
-    local title = NewLabel(titleBar, 13, UI.accent)
-    title:SetPoint("LEFT", titleIcon, "RIGHT", 6, 0)
+    local title = NewLabel(titleBar, 17, { 0.95, 0.95, 0.96, 1 })
+    title:SetPoint("LEFT", iconRing, "RIGHT", 10, 0)
     title:SetText("Itsu:UI")
+    local version = NewLabel(titleBar, 12, UI.textDim)
+    version:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 8, 1)
+    version:SetText(C_AddOns.GetAddOnMetadata("ItsuUI", "Version") or "")
 
-    local closeBtn = CreateFrame("Button", nil, titleBar)
-    closeBtn:SetSize(32, 32)
-    closeBtn:SetPoint("RIGHT", 0, 0)
-    local closeTxt = NewLabel(closeBtn, 14, UI.textDim)
-    closeTxt:SetPoint("CENTER")
-    closeTxt:SetText("x")
-    closeBtn:SetScript("OnEnter", function() closeTxt:SetTextColor(1, 0.35, 0.35) end)
-    closeBtn:SetScript("OnLeave", function() closeTxt:SetTextColor(unpack(UI.textDim)) end)
-    closeBtn:SetScript("OnClick", function() f:Hide() end)
+    local closeBtn = ns.CloseButton(titleBar, function() f:Hide() end)
+    closeBtn:SetPoint("RIGHT", -12, 0)
 
     local sidebar = CreateFrame("Frame", nil, f)
     sidebar:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 0, 0)
     sidebar:SetPoint("BOTTOMLEFT", 0, 0)
     sidebar:SetWidth(SIDEBAR_W)
-    local sideBg = sidebar:CreateTexture(nil, "BACKGROUND")
-    sideBg:SetAllPoints()
-    sideBg:SetColorTexture(unpack(UI.header))
+    local sideLine = sidebar:CreateTexture(nil, "BORDER")
+    sideLine:SetWidth(1)
+    sideLine:SetPoint("TOPRIGHT", 0, 0)
+    sideLine:SetPoint("BOTTOMRIGHT", 0, 1)
+    sideLine:SetColorTexture(1, 1, 1, 0.06)
+
+    search = Builder:NewEditBox(sidebar, SIDEBAR_W - 20, 30)
+    search:SetPoint("TOPLEFT", 10, -12)
+    search:SetFontObject(GameFontHighlight)
+    search:SetTextInsets(28, 8, 0, 0)
+    local glass = sidebar:CreateTexture(nil, "OVERLAY")
+    glass:SetSize(14, 14)
+    glass:SetPoint("LEFT", search, "LEFT", 9, 0)
+    glass:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
+    glass:SetVertexColor(0.7, 0.7, 0.72)
+    local hint = NewLabel(search, 12, UI.textDim)
+    hint:SetPoint("LEFT", 28, 0)
+    hint:SetText("Search")
+    search:SetScript("OnTextChanged", function(self)
+        local q = strtrim(self:GetText())
+        hint:SetShown(self:GetText() == "")
+        if #q >= 2 then
+            OpenOverlay("Search:  " .. q, Search(q), "search")
+        elseif overlay.mode == "search" and overlay:IsShown() then
+            CloseOverlay()
+        end
+    end)
+    search:SetScript("OnEnterPressed", function(self)
+        if overlay:IsShown() and overlay.mode == "search" then OverlayPick(overlay.entries[overlay.sel]) end
+        self:ClearFocus()
+    end)
+    search:SetScript("OnEscapePressed", function(self)
+        self:SetText("")
+        self:ClearFocus()
+    end)
+    search:SetScript("OnArrowPressed", function(_, key)
+        if not overlay:IsShown() then return end
+        if key == "UP" then OverlayMove(-1) elseif key == "DOWN" then OverlayMove(1) end
+        OverlayPaint()
+    end)
 
     -- panels in a group get a heading row and sit indented under it.
     -- clicking the heading opens the groups first page
@@ -460,9 +918,9 @@ local function CreateWindow()
         if info.group and info.group ~= lastGroup then
             local group = info.group
             local head = CreateFrame("Button", nil, sidebar)
-            head:SetSize(SIDEBAR_W, 30)
-            head.label = NewLabel(head, 11, UI.textDim)
-            head.label:SetPoint("LEFT", 14, 0)
+            head:SetSize(SIDEBAR_W - 20, 32)
+            head.label = NewLabel(head, 10, UI.textDim)
+            head.label:SetPoint("LEFT", 12, 0)
             head:SetScript("OnEnter", function() head.label:SetTextColor(unpack(UI.text)) end)
             head:SetScript("OnLeave", function() head.label:SetTextColor(unpack(UI.textDim)) end)
             head:SetScript("OnClick", function()
@@ -477,21 +935,33 @@ local function CreateWindow()
         end
         lastGroup = info.group
         local btn = CreateFrame("Button", nil, sidebar)
-        btn:SetSize(SIDEBAR_W, 30)
+        btn:SetSize(SIDEBAR_W - 20, 32)
         sideRows[#sideRows + 1] = { frame = btn, group = info.group }
-        btn.bg = btn:CreateTexture(nil, "BACKGROUND")
+        btn.bg = ns.Shape(btn, "round", "BACKGROUND", 1, 0.55, 0, 0)
         btn.bg:SetAllPoints()
-        btn.bg:SetColorTexture(0, 0, 0, 0)
-        btn.label = NewLabel(btn, 11, UI.text)
-        btn.label:SetPoint("LEFT", info.group and 26 or 14, 0)
-        btn.label:SetText(info.group and ("> " .. info.name) or info.name)
+        btn.label = NewLabel(btn, TEXT_SIZE, UI.text)
+        btn.label:SetPoint("LEFT", info.group and 22 or 12, 0)
+        -- btn.label:SetText(info.group and ("> " .. info.name) or info.name)
+        btn.label:SetText(info.name)
+        btn:SetScript("OnEnter", function()
+            if activeTab and activeTab.button == btn then return end
+            btn.bg:SetVertexColor(1, 1, 1, 0.05)
+        end)
+        btn:SetScript("OnLeave", function()
+            if activeTab and activeTab.button == btn then return end
+            btn.bg:SetVertexColor(1, 0.55, 0, 0)
+        end)
 
         local panel = CreateFrame("Frame", nil, f)
-        panel:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 14, -8)
-        panel:SetPoint("BOTTOMRIGHT", -8, 8)
+        panel:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 20, -16)
+        panel:SetPoint("BOTTOMRIGHT", -10, 12)
         panel:Hide()
+        -- page title over the scroll area
+        local pageTitle = NewLabel(panel, 20, { 0.96, 0.96, 0.97, 1 })
+        pageTitle:SetPoint("TOPLEFT", 0, 0)
+        pageTitle:SetText(info.name)
         local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT", 0, 0)
+        scroll:SetPoint("TOPLEFT", 0, -36)
         scroll:SetPoint("BOTTOMRIGHT", -28, 0)
 
         local tab = { info = info, button = btn, panel = panel, scroll = scroll }
@@ -501,18 +971,93 @@ local function CreateWindow()
     end
     LayoutSidebar()
 
+    -- dropdown picks + search results sit over the page area
+    overlay = CreateFrame("Frame", nil, f)
+    overlay:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 10, -8)
+    overlay:SetPoint("BOTTOMRIGHT", -10, 10)
+    overlay:SetFrameLevel(f:GetFrameLevel() + 40)
+    overlay:EnableMouse(true)
+    overlay:EnableMouseWheel(true)
+    overlay:Hide()
+    overlay.entries, overlay.rows, overlay.top, overlay.sel = {}, {}, 0, 1
+    ns.Glass(overlay, 0.97, "round")
+    overlay.title = NewLabel(overlay, 17, { 0.96, 0.96, 0.97, 1 })
+    overlay.title:SetPoint("TOPLEFT", 18, -16)
+    overlay.title:SetPoint("RIGHT", -150, 0)
+    overlay.title:SetJustifyH("LEFT")
+    overlay.title:SetWordWrap(false)
+    overlay.count = NewLabel(overlay, 11, UI.textDim)
+    overlay.count:SetPoint("TOPRIGHT", -48, -20)
+    local ovClose = ns.CloseButton(overlay, function() CloseOverlay() end, 24)
+    ovClose:SetPoint("TOPRIGHT", -10, -10)
+    overlay.empty = NewLabel(overlay, 13, UI.textDim)
+    overlay.empty:SetPoint("TOP", 0, -80)
+    overlay.empty:SetText("Nothing matches")
+    for i = 1, OV_ROWS do
+        local row = CreateFrame("Button", nil, overlay)
+        row:SetHeight(OV_ROW_H - 4)
+        row:SetPoint("TOPLEFT", 10, -48 - (i - 1) * OV_ROW_H)
+        row:SetPoint("RIGHT", -10, 0)
+        row.fill = ns.Shape(row, "round", "BACKGROUND", 1, 0.55, 0, 0)
+        row.fill:SetAllPoints()
+        row.sub = NewLabel(row, 11, UI.textDim)
+        row.sub:SetPoint("RIGHT", -12, 0)
+        row.text = NewLabel(row, TEXT_SIZE, UI.text)
+        row.text:SetPoint("LEFT", 12, 0)
+        row.text:SetPoint("RIGHT", row.sub, "LEFT", -12, 0)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row:SetScript("OnEnter", function()
+            if row.entry and not row.entry.title then
+                overlay.sel = overlay.top + i
+                OverlayPaint()
+            end
+        end)
+        row:SetScript("OnClick", function() OverlayPick(row.entry) end)
+        overlay.rows[i] = row
+    end
+    overlay:SetScript("OnMouseWheel", function(_, d)
+        overlay.top = math.max(0, math.min(overlay.top - d * 3, #overlay.entries - OV_ROWS))
+        overlay.sel = math.max(overlay.top + 1, math.min(overlay.sel, overlay.top + OV_ROWS))
+        OverlayPaint()
+    end)
+
+    -- amber glow on whatever search jumped to, fades out
+    flash = CreateFrame("Frame", nil, f)
+    local glow = ns.Shape(flash, "round", "BACKGROUND", 1, 0.55, 0, 0.22)
+    glow:SetAllPoints()
+    local glowLine = ns.Shape(flash, "roundline", "BORDER", 1, 0.67, 0.31, 0.9)
+    glowLine:SetAllPoints()
+    flash:Hide()
+    flash.anim = flash:CreateAnimationGroup()
+    local fade = flash.anim:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0)
+    fade:SetStartDelay(0.8)
+    fade:SetDuration(0.8)
+    flash.anim:SetScript("OnFinished", function() flash:Hide() end)
+
     f:SetScript("OnShow", function()
         if activeTab then activeTab.builder:Refresh() end
+    end)
+    f:SetScript("OnHide", function()
+        overlay:Hide()
+        search:SetText("")
+        search:ClearFocus()
     end)
     return f
 end
 
 function ns.OpenConfig(tabName)
+    local fresh = not window
     local f = CreateWindow()
+    -- controller mode: hang its probe on the window before the first show so the pad takes it
+    if fresh and ns.js and ns.js.AttachLateProbes then ns.js.AttachLateProbes() end
     f:Show()
     f:Raise()
     local tab = tabName and tabs[tabName] or activeTab or tabs[1]
     if tab then ShowTab(tab) end
+    if ns.js and ns.js.PokeUI then ns.js.PokeUI() end
 end
 
 function ns.ToggleConfig()
@@ -576,7 +1121,7 @@ ns.RegisterPanel(10, "General", function(b)
         function() return g.bgAlpha end,
         function(v) g.bgAlpha = v; ns.ApplyShared() end,
         function(v) return string.format("%.0f%%", v * 100) end)
-    b:Check("Unlock Frames  (drag unit frames, focus bars and combo points, shift+drag party)",
+    b:Check("Unlock Frames  (drag the orange tab over each frame)",
         function() return g.unlocked end,
         function(v) g.unlocked = v; ns.ApplyShared() end)
 
@@ -586,7 +1131,11 @@ ns.RegisterPanel(10, "General", function(b)
     b:Text("Switching reloads. Keyboard is the G13 bars, controller is the gamepad layout. Each one keeps its own action slot layout per character, put back when you switch.")
 
     b:Header("Modules  (changes need a /reload)")
-    for _, m in ipairs(ns.moduleList) do
+    -- a-z so a module is easy to spot, the toc order means nothing here
+    local mods = {}
+    for _, m in ipairs(ns.moduleList) do mods[#mods + 1] = m end
+    table.sort(mods, function(x, y) return x.label < y.label end)
+    for _, m in ipairs(mods) do
         -- the two action bar modes are the switch above
         if m.key ~= "bars" and m.key ~= "controller" then
             -- say why a module has no tab instead of just leaving it out
@@ -627,7 +1176,7 @@ local function FormatMemory(kb)
     return string.format("%.0f KB", kb)
 end
 
-ns.RegisterPanel(90, "Tools", function(b)
+ns.RegisterPanel(90.1, "Grid + Memory", function(b)
     if ns.grid then
         b:Header("Screen Grid")
         b:Check("Show Grid  (/grid)",
@@ -708,7 +1257,7 @@ ns.RegisterPanel(90, "Tools", function(b)
     listParent.total = total
     b:OnRefresh(function() RefreshMemory(true) end)
     RefreshMemory(true)
-end)
+end, "Tools")
 
 -------------------------------------------------------------------------------
 -- Minimap button

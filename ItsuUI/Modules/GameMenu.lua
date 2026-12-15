@@ -26,25 +26,25 @@ local function PinMainBar()
     MainActionBar:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOM", x, y)
 end
 
--- flat square behind each button, once per button
+-- glass chip behind each button, once per button. hover warms it up like the select tiles
+local function Paint(button, on)
+    button.jfFill:SetVertexColor(on and 0.22 or 0.06, on and 0.13 or 0.06, on and 0.04 or 0.075, 0.85)
+    button.jfBorder:SetVertexColor(1, on and 0.67 or 1, on and 0.31 or 1, on and 0.8 or 0.10)
+end
+
 local function SkinButton(button)
     if button.jfBorder then return end
-    button.jfBorder = button:CreateTexture(nil, "BACKGROUND", nil, -3)
-    button.jfBorder:SetPoint("TOPLEFT", 3, -5)
-    button.jfBorder:SetPoint("BOTTOMRIGHT", -3, 5)
-    button.jfBorder:SetColorTexture(unpack(ns.UI.border))
+    -- button.jfBorder = button:CreateTexture(nil, "BACKGROUND", nil, -3)
+    -- button.jfBorder:SetColorTexture(unpack(ns.UI.border))
+    button.jfFill = ns.Shape(button, "round", "BACKGROUND", 1, 1, 1, 1, -3)
+    button.jfFill:SetPoint("TOPLEFT", 3, -5)
+    button.jfFill:SetPoint("BOTTOMRIGHT", -3, 5)
+    button.jfBorder = ns.Shape(button, "roundline", "BACKGROUND", 1, 1, 1, 1, -2)
+    button.jfBorder:SetAllPoints(button.jfFill)
+    Paint(button, false)
 
-    button.jfFill = button:CreateTexture(nil, "BACKGROUND", nil, -2)
-    button.jfFill:SetPoint("TOPLEFT", button.jfBorder, "TOPLEFT", 1, -1)
-    button.jfFill:SetPoint("BOTTOMRIGHT", button.jfBorder, "BOTTOMRIGHT", -1, 1)
-    button.jfFill:SetColorTexture(unpack(ns.UI.header))
-
-    button:HookScript("OnEnter", function(self)
-        self.jfFill:SetColorTexture(unpack(ns.UI.btnHover))
-    end)
-    button:HookScript("OnLeave", function(self)
-        self.jfFill:SetColorTexture(unpack(ns.UI.header))
-    end)
+    button:HookScript("OnEnter", function(self) Paint(self, true) end)
+    button:HookScript("OnLeave", function(self) Paint(self, false) end)
 end
 
 -- blizz only shows/hides these art bits, it never touches alpha so this sticks
@@ -106,7 +106,7 @@ eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:SetScript("OnEvent", Apply)
 
-ns.RegisterPanel(65, "Game Menu", function(b)
+ns.RegisterPanel(50.5, "Game Menu", function(b)
     b:Header("Game Menu")
     b:Check("Keep the game menu in the bottom right corner",
         function() return DB.moved end,
@@ -131,7 +131,7 @@ ns.RegisterPanel(65, "Game Menu", function(b)
         function(v) DB.y = v; Apply() end)
 
     b:Header("Look")
-    b:Check("Minimal buttons  (flat squares, no Blizzard frame art)",
+    b:Check("Minimal buttons  (glass chips, no Blizzard frame art)",
         function() return DB.minimal end,
         function(v) DB.minimal = v; ApplyLook() end)
     b:Check("Grey icons",
@@ -161,6 +161,6 @@ ns.RegisterPanel(65, "Game Menu", function(b)
         Apply()
         b:Refresh()
     end } })
-end)
+end, "Interface")
 
 end)

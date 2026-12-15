@@ -3,9 +3,12 @@
 ## Notes: Jar's action bars, unit frames, cast bars, bags, NPC chat, class resource, XP bar, grid and a controller mode in one addon
 ## Author: Jar
 ## Version: 1.1
-## SavedVariables: JarForeverDB
+## SavedVariables: JarForeverDB, ItsuUIErrorsDB
 ## SavedVariablesPerCharacter: JarForeverCharDB
 ## OptionalDeps: JarsErrorTrap, JarGrid, JarsAddonConfig, JarsBags, JarsCastbar, JarsG13Bars, JarsNPCChat, JarsResourceCounter, JarsTextures, juf, JarsFontChanger, JarStick
+
+# error trap goes first so it catches the rest
+Modules\ErrorTrap.lua
 
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
@@ -25,8 +28,10 @@ Modules\NPCChat.lua
 Modules\NPCShop.lua
 Modules\ResourceCounter.lua
 Modules\XPBar.lua
+Modules\QuestTracker.lua
 Modules\StanceBar.lua
 Modules\GameMenu.lua
+Modules\Skins.lua
 Modules\Grid.lua
 Modules\Controller\JarStick.lua
 Modules\Controller\Interact.lua

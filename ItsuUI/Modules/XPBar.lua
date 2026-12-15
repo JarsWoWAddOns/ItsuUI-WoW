@@ -120,6 +120,7 @@ local function CreateBar()
         ApplyLook()
         ns.RefreshPanel("XP Bar")
     end)
+    ns.AddDragTab(bar, "XP Bar")
     bar:SetScript("OnEnter", function()
         hovering = true
         Update()
@@ -177,7 +178,7 @@ eventFrame:SetScript("OnEvent", function(self, event)
     end
 end)
 
-ns.RegisterPanel(62, "XP Bar", function(b)
+ns.RegisterPanel(50.4, "XP Bar", function(b)
     local function Look(key)
         return function() return DB[key] end,
             function(v) DB[key] = v; ApplyLook() end
@@ -218,6 +219,6 @@ ns.RegisterPanel(62, "XP Bar", function(b)
         ApplyLook()
         b:Refresh()
     end, 160 } })
-end)
+end, "Interface")
 
 end)

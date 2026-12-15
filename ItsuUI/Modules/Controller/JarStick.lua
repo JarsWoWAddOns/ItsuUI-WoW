@@ -4,6 +4,7 @@
 -- Dpad picks the bar (up 1, right 2, down 3, left 4) and it sticks. Select holds bar 6. L1/R1 tab enemy/friend. L3 jumps.
 -- R3 toggles mouse mode (R1 left click, L1 right click). Select + right stick = menu wheel, Select + L2/R2 zooms.
 -- R1 held + L1 held = party ring. Start = Esc.
+-- Full bar mode shows all 12 slots centered, L2 row left, R2 row right, dpad on its own.
 
 local _, jf = ...
 jf.jsParts = jf.jsParts or {}
@@ -20,6 +21,7 @@ local defaults = {
     interactInCombat = false,
     reticle = false,       -- center crosshair, the X prompt shows either way
     reticleScale = 1.5,
+    promptGap = 30,         -- px between the crosshair and the X prompt, before scale
     objectIcon = true,      -- blizzards marker on the soft interact object
     partyHealth = "both",   -- special layer party colors: border, fill, both, off
     zoomSpeed = 1.0,
@@ -36,6 +38,8 @@ local defaults = {
     scale = 1.0,
     locked = true,
     mirror = true,          -- right cluster follows the left one
+    barMode = "compact",    -- compact: the two corner clusters. full: all 12 slots centered
+    fullY = false,          -- full bars height from screen center, false = default spot
     hideBlizzard = true,
     showGlyphs = true,
     left = {},              -- x/y from screen center, filled on first run
@@ -129,6 +133,10 @@ local BAR_KEYS = { "PADDUP", "PADDRIGHT", "PADDDOWN", "PADDLEFT" }
 local PANELS = { L = { page = 3, anchor = 9 }, R = { page = 4, anchor = 10 } }
 local PCOLS, PROWS = 4, 3
 
+-- full mode: L2 and R2 rows get their own diamonds and bindings, middle one is 1-4
+local FULL_ROW = { ["SHIFT-"] = 1, ["ALT-SHIFT-"] = 1, ["CTRL-"] = 2, ["ALT-CTRL-"] = 2 }
+local ROW_X = { [0] = 0, [1] = -1, [2] = 1 }
+
 -- every modifier combo gets bound so a held L2/R2/R3 never swallows a press
 local MODS = { "", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "ALT-CTRL-", "ALT-CTRL-SHIFT-" }
 
@@ -155,6 +163,7 @@ local PAD_CVARS = {
 local db
 local clusters = {}
 local buttons = {}
+local fullFrame, fullRows, fullButtons = nil, {}, {}
 local driver, bindOwner, zoomer, UIHider
 local hiddenBars = false
 
@@ -388,6 +397,8 @@ local function ApplyDevice()
         lastPick = why
         Print(why)
     end
+    -- login ran the invert before the pad was picked
+    ApplyStickInvert()
 end
 
 -- /js pad: what the pad is and what each control sends, for sorting out bad axis maps
@@ -415,6 +426,8 @@ local function PadReport()
         cv[#cv + 1] = name:gsub("^GamePad", "") .. "=" .. tostring(C_CVar.GetCVar(name))
     end
     Say("cvars: " .. table.concat(cv, " "))
+    Say(string.format("invert x=%s y=%s  %s", tostring(db.invertX), tostring(db.invertY),
+        C_CVar.GetCVar("gamepadInvertPitch") ~= nil and "cvars" or ns.InvertStatus()))
     Say(string.format("softinteract: %s  PAD3 -> %s  PADFORWARD -> %s  SoftTargetInteract=%s arc=%s",
         (ns.HasSoftInteract and ns.HasSoftInteract()) and "yes" or "none", tostring(GetBindingAction("PAD3", true)),
         tostring(GetBindingAction("PADFORWARD", true)), tostring(C_CVar.GetCVar("SoftTargetInteract")),
@@ -425,7 +438,8 @@ local function PadReport()
         .. "  ring=" .. tostring(_G.JarStickL1 ~= nil and _G.JarStickRingCtl ~= nil) .. "  StickAxisButtons=" .. tostring(C_CVar.GetCVar("GamePadStickAxisButtons")))
     Say("ring self test: " .. (ns.RingSelfTest and ns.RingSelfTest() or "no Wheel.lua"))
     -- Say("now hold R1, then press L2, then R2, then move the right stick. watching for 5 seconds")
-    Say("now hold R1 and press L1, let go of both, then L1 first and R1. watching for 8 seconds")
+    -- Say("now hold R1 and press L1, let go of both, then L1 first and R1. watching for 8 seconds")
+    Say("now hold R1 and press L1, let go of both, then L1 first and R1, then click L3, then R3. watching for 12 seconds")
     ns.padWatch = true
     local seen, t = {}, 0
     local f = CreateFrame("Frame")
@@ -457,7 +471,7 @@ local function PadReport()
                 Say("  modifier held: " .. m[1])
             end
         end
-        if t > 8 then
+        if t > 12 then
             ns.padWatch = nil
             self:SetScript("OnUpdate", nil)
             Say("pad report done")
@@ -565,18 +579,21 @@ local function PadConfigID()
     end
 end
 
--- this runs on every camera change, so only touch the config when the wanted flip changes
-local lastInvert, warnedPad
+-- this runs on every camera change, so only touch the config when the wanted flip changes.
+-- lastInvert only gets set once it took, so a miss at login (no pad yet) tries again later
+local lastInvert, warnedPad, warnedRefused, invertStatus
 ApplyStickInvert = function()
     if C_CVar.GetCVar("gamepadInvertPitch") ~= nil then return end
     RunWhenSafe("stickinvert", function()
         local cfgID, key = PadConfigID()
-        if not cfgID then return end
+        if not cfgID then
+            invertStatus = "no pad found yet"
+            return
+        end
         local sx = (db.invertX and not wantCursor) and -1 or 1
         local sy = (db.invertY and not wantCursor) and -1 or 1
         local want = key .. ":" .. sx .. ":" .. sy
         if want == lastInvert then return end
-        lastInvert = want
 
         if sx == 1 and sy == 1 then
             -- back to blizzard's own default
@@ -592,8 +609,21 @@ ApplyStickInvert = function()
                 if a.axis == "RStickX" then a.scale = a.scale * sx end
                 if a.axis == "RStickY" then a.scale = a.scale * sy end
             end
-            C_GamePad.SetConfig(cfg)
-            C_GamePad.ApplyConfigs()
+            -- C_GamePad.SetConfig(cfg)
+            -- C_GamePad.ApplyConfigs()
+            -- retail flags these as restricted, check it really took
+            local ok, err = pcall(function()
+                C_GamePad.SetConfig(cfg)
+                C_GamePad.ApplyConfigs()
+            end)
+            if not ok or not C_GamePad.GetConfig(cfgID) then
+                invertStatus = "refused: " .. tostring(err or "config missing after SetConfig")
+                if not warnedRefused then
+                    warnedRefused = true
+                    Log("invert didnt take, blizzard " .. invertStatus)
+                end
+                return
+            end
         else
             if warnedPad ~= key then
                 warnedPad = key
@@ -601,6 +631,8 @@ ApplyStickInvert = function()
             end
             sx, sy = 1, 1
         end
+        lastInvert = want
+        invertStatus = "ok " .. want
         if ns.debug then Log("stick invert " .. want) end
         if stickFlip.x ~= sx or stickFlip.y ~= sy then
             stickFlip.x, stickFlip.y = sx, sy
@@ -608,6 +640,7 @@ ApplyStickInvert = function()
         end
     end)
 end
+ns.InvertStatus = function() return invertStatus or "not run" end
 
 local function ToggleMouseMode()
     SetMouseMode(not IsGamePadCursorControlEnabled())
@@ -690,16 +723,79 @@ local function UpdateGlyph(button)
         return
     end
     hk:ClearAllPoints()
-    hk:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
-    hk:SetSize(button:GetWidth(), 16)
+    if button.glyphAt then
+        -- round face buttons: the pad letter sits on the outer edge
+        hk:SetPoint("CENTER", button, button.glyphAt, 0, 0)
+        hk:SetSize(28, 28)
+        hk:SetJustifyH("CENTER")
+    else
+        hk:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
+        hk:SetSize(button:GetWidth(), 16)
+    end
     hk:SetText(text)
     hk:Show()
+end
+
+-- face buttons go round: icon masked to a circle, square art hidden, dark ring around it.
+-- blizz redoes the art on some updates, so its hidden again after those
+local GLYPH_AT = { PAD4 = "TOP", PAD3 = "LEFT", PAD2 = "RIGHT", PAD1 = "BOTTOM" }
+local SQUARE_ART = { "SlotBackground", "SlotArt", "FloatingBG", "Border", "IconBorder" }
+local function HideSquareArt(b)
+    for _, k in ipairs(SQUARE_ART) do
+        if b[k] then b[k]:SetAlpha(0) end
+    end
+    local nt = b:GetNormalTexture()
+    if nt then nt:SetAlpha(0) end
+end
+
+local function RoundFace(b)
+    local tex = jf.UI_TEX
+    if b.icon then
+        if b.IconMask then b.icon:RemoveMaskTexture(b.IconMask) end
+        b.icon:ClearAllPoints()
+        b.icon:SetAllPoints()
+        jf.RoundIcon(b.icon)
+    end
+    HideSquareArt(b)
+    if b.UpdateButtonArt then hooksecurefunc(b, "UpdateButtonArt", HideSquareArt) end
+    b:SetHighlightTexture(tex .. "circle", "ADD")
+    b:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.15)
+    b:SetPushedTexture(tex .. "circle")
+    b:GetPushedTexture():SetVertexColor(0, 0, 0, 0.35)
+    if b.SetCheckedTexture then
+        b:SetCheckedTexture(tex .. "ring")
+        b:GetCheckedTexture():SetVertexColor(1, 0.70, 0.25, 0.9)
+    end
+    local ring = jf.Shape(b, "ring", "OVERLAY", 0, 0, 0, 0.75)
+    ring:SetPoint("TOPLEFT", -2, 2)
+    ring:SetPoint("BOTTOMRIGHT", 2, -2)
+    local hair = jf.Shape(b, "ring", "OVERLAY", 1, 1, 1, 0.14, -1)
+    hair:SetPoint("TOPLEFT", -3, 3)
+    hair:SetPoint("BOTTOMRIGHT", 3, -3)
+    for _, cd in ipairs({ b.cooldown, b.chargeCooldown, b.lossOfControlCooldown }) do
+        if cd then
+            cd:SetSwipeTexture(tex .. "circle")
+            cd:SetUseCircularEdge(true)
+        end
+    end
+    if b.HotKey then b.HotKey:SetFontObject(GameFontHighlightLarge) end
+    b.glyphAt = GLYPH_AT[b.padKey]
+    UpdateGlyph(b)
 end
 
 local function RefreshGlyphs()
     for _, b in ipairs(buttons) do
         UpdateGlyph(b)
     end
+    for _, b in pairs(fullButtons) do
+        UpdateGlyph(b)
+    end
+end
+
+-- face slot i as it stands right now. full mode has a button per row
+local function SlotButton(i)
+    local row = db.barMode == "full" and driver and tonumber(driver:GetAttribute("state-row")) or 0
+    return fullButtons[row * NUM_SLOTS + i] or buttons[i]
 end
 
 local overlay, selectHeld = nil, false
@@ -730,8 +826,16 @@ end
 
 local function PaintPlace()
     local mode = ns.placeMode
-    for i, b in ipairs(buttons) do
-        Glow(b):SetShown(mode == "slots" and i <= NUM_SLOTS)
+    local slots = {}
+    if mode == "slots" then
+        for i = 1, NUM_SLOTS do slots[SlotButton(i)] = true end
+    end
+    for _, b in pairs(fullButtons) do
+        Glow(b):SetShown(slots[b] or false)
+    end
+    for _, b in ipairs(buttons) do
+        -- Glow(b):SetShown(mode == "slots" and i <= NUM_SLOTS)
+        Glow(b):SetShown(slots[b] or false)
         local alpha = mode == "grid" and 0.35 or 1
         if b.placeAlpha ~= alpha then
             b.placeAlpha = alpha
@@ -770,10 +874,31 @@ local function PaintBars()
     for _, b in ipairs(buttons) do
         if b.bar then
             local on = b.bar == bar
-            b:SetBackdropBorderColor(on and 1 or 0.25, on and 0.82 or 0.25, on and 0 or 0.28, 1)
-            b.num:SetTextColor(on and 1 or 0.55, on and 0.82 or 0.55, on and 0 or 0.55)
+            -- b:SetBackdropBorderColor(on and 1 or 0.25, on and 0.82 or 0.25, on and 0 or 0.28, 1)
+            if on then
+                b.fill:SetVertexColor(1, 0.55, 0, 0.22)
+                b.line:SetVertexColor(1, 0.67, 0.31, 0.9)
+            else
+                b.fill:SetVertexColor(0.055, 0.055, 0.07, 0.70)
+                b.line:SetVertexColor(1, 1, 1, 0.12)
+            end
+            b.glow:SetShown(on)
+            b.num:SetTextColor(on and 1 or 0.72, on and 0.85 or 0.72, on and 0.66 or 0.75)
         end
     end
+end
+
+-- full mode: the row the triggers point at is lit, L2+R2 leaves only the middle one
+local function PaintRows()
+    if not fullFrame or db.barMode ~= "full" then return end
+    local shift, ctrl = IsShiftKeyDown(), IsControlKeyDown()
+    local active = (shift and not ctrl and 1) or (ctrl and not shift and 2) or 0
+    for r = 0, 2 do
+        local on = r == active
+        fullRows[r]:SetAlpha(on and 1 or (overlay == "SPECIAL" and 0 or 0.5))
+        fullRows[r].border:SetShown(on)
+    end
+    if ns.placeMode then PaintPlace() end
 end
 
 -- bar name above the clusters, plus which third of it the triggers are showing
@@ -809,6 +934,13 @@ local function OverlayLabel(key)
     if overlay == "PARTY" then
         local sp = SPECIAL[key]
         if sp and sp.unit then return sp.label end
+        return ""
+    end
+    -- select held: X chat, B quest list, Y chat filter. A is free for now
+    if overlay == "SELECT" then
+        if key == "PAD3" then return ns.ChatHidden and ns.ChatHidden() and "Show chat" or "Hide chat" end
+        if key == "PAD2" then return jf.QuestsMinimized and (jf.QuestsMinimized() and "Full quests" or "Mini quests") or "" end
+        if key == "PAD4" then return ns.ChatFilterName and ns.ChatFilterName() or "" end
         return ""
     end
     return ""
@@ -881,21 +1013,28 @@ end
 -- select is a plain page now, zoom uses the triggers there so skip the layers
 local function UpdateOverlay()
     local shift, ctrl, alt = IsShiftKeyDown(), IsControlKeyDown(), ns.r1Layer
-    local want = not selectHeld and ((shift and ctrl) and "SPECIAL"
+    -- local want = not selectHeld and ((shift and ctrl) and "SPECIAL"
+    --     or (alt and not shift and not ctrl) and "PARTY") or nil
+    local want = selectHeld and "SELECT" or ((shift and ctrl) and "SPECIAL"
         or (alt and not shift and not ctrl) and "PARTY") or nil
-    if want == overlay then return end
+    if want == overlay and not ns.overlayDirty then
+        PaintRows()
+        return
+    end
+    ns.overlayDirty = nil
     if ns.debug then
         ns.Log(string.format("overlay %s -> %s  shift=%s ctrl=%s alt=%s  group=%s  ALT-PADDUP -> %s",
             tostring(overlay), tostring(want), tostring(shift), tostring(ctrl), tostring(alt),
             tostring(IsInGroup()), tostring(GetBindingAction("ALT-PADDUP", true))))
     end
     overlay = want
+    PaintRows()
     for _, b in ipairs(buttons) do
         local text = overlay and OverlayLabel(b.padKey) or ""
         b.special:SetText(text)
         b.special:SetShown(overlay ~= nil)
-        -- party layer only dims the dpad it uses
-        local dim = overlay and (overlay ~= "PARTY" or text ~= "")
+        -- party and select layers only dim the buttons they use
+        local dim = overlay and ((overlay ~= "PARTY" and overlay ~= "SELECT") or text ~= "")
         if b.icon then b.icon:SetAlpha(dim and 0.3 or 1) end
         if b.mark then
             local n = overlay == "SPECIAL" and db.marks[b.padKey]
@@ -944,6 +1083,7 @@ local function DefaultPositions()
     local w, h = UIParent:GetWidth(), UIParent:GetHeight()
     db.left = { x = -(w / 2 - 190), y = -(h / 2 - 230) }
     db.right = { x = w / 2 - 190, y = -(h / 2 - 230) }
+    db.fullY = false
 end
 
 local function CreateCluster(key, name)
@@ -959,7 +1099,7 @@ local function CreateCluster(key, name)
     f:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         SavePos(self, key)
-        if db.mirror then MirrorFrom(key) end
+        if db.mirror and db.barMode ~= "full" then MirrorFrom(key) end
         ApplyLayout()
         if ns.RefreshConfig then ns.RefreshConfig() end
     end)
@@ -980,19 +1120,23 @@ end
 
 -- dpad diamond: no action, just the bar number. the picked one is lit by PaintBars
 local function CreateBarButton(parent, def)
-    local b = CreateFrame("Button", "JarStickBar" .. def.bar, parent, "BackdropTemplate")
+    local b = CreateFrame("Button", "JarStickBar" .. def.bar, parent)
     b:EnableMouse(false)
-    b:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 2 })
     b.bar = def.bar
     -- b.icon is what the layers dim, same as the action buttons icon
     b.icon = CreateFrame("Frame", nil, b)
     b.icon:SetAllPoints()
-    local bg = b.icon:CreateTexture(nil, "BACKGROUND")
-    bg:SetPoint("TOPLEFT", 2, -2)
-    bg:SetPoint("BOTTOMRIGHT", -2, 2)
-    bg:SetColorTexture(0.06, 0.06, 0.08, 0.85)
-    b.num = b.icon:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
-    b.num:SetPoint("CENTER", 0, -2)
+    -- rounded chip, smaller than the face buttons. PaintBars lights the picked one
+    b.glow = jf.Shape(b, "round", "BACKGROUND", 1, 0.55, 0, 0.30, -2)
+    b.glow:SetPoint("TOPLEFT", -4, 4)
+    b.glow:SetPoint("BOTTOMRIGHT", 4, -4)
+    b.glow:Hide()
+    b.fill = jf.Shape(b.icon, "round", "BACKGROUND")
+    b.fill:SetAllPoints()
+    b.line = jf.Shape(b.icon, "roundline", "BORDER")
+    b.line:SetAllPoints()
+    b.num = b.icon:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    b.num:SetPoint("CENTER", 0, 0)
     b.num:SetText(def.bar)
     b.HotKey = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
     return b
@@ -1015,9 +1159,13 @@ local function CreateButton(i, def)
             hooksecurefunc(b, "UpdateHotkeys", UpdateGlyph)
         end
     end
-    b:SetSize(SIZE, SIZE)
+    -- b:SetSize(SIZE, SIZE)
+    -- bar picker chips are a bit smaller than the face buttons
+    local size = def.bar and math.floor(SIZE * 0.78) or SIZE
+    b:SetSize(size, size)
     b:SetPoint("CENTER", parent, "CENTER", def.dx * (SIZE + GAP) / 2, def.dy * (SIZE + GAP))
     b.padKey = def.key
+    if not def.bar and not def.target then RoundFace(b) end
     UpdateGlyph(b)
     b.special = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     b.special:SetPoint("CENTER")
@@ -1061,20 +1209,28 @@ local function CreateButton(i, def)
 
     -- bumpers: a colored target marker, always up now that slots live on the triggers
     if def.target then
+        -- shoulder tab: wide, short, round on top. icon toward the outside, letter inside
         local s = CreateFrame("Frame", nil, b)
-        s:SetAllPoints()
+        s:SetSize(SIZE + 8, 28)
+        s:SetPoint("CENTER")
         s:SetFrameLevel(b:GetFrameLevel() + 5)
-        s.bg = s:CreateTexture(nil, "BACKGROUND")
+        -- s.bg = s:CreateTexture(nil, "BACKGROUND")
+        -- s.bg:SetAllPoints()
+        -- s.bg:SetColorTexture(0.05, 0.05, 0.05, 0.9)
+        s.bg = jf.Shape(s, "pill", "BACKGROUND", 0.055, 0.055, 0.07, 0.80)
         s.bg:SetAllPoints()
-        s.bg:SetColorTexture(0.05, 0.05, 0.05, 0.9)
+        s.line = jf.Shape(s, "pillline", "BORDER", def.color[1], def.color[2], def.color[3], 0.55)
+        s.line:SetAllPoints()
+        local out = def.cluster == "left" and 1 or -1
         s.icon = s:CreateTexture(nil, "ARTWORK")
-        s.icon:SetPoint("CENTER")
-        s.icon:SetSize(SIZE - 10, SIZE - 10)
+        s.icon:SetPoint("CENTER", -11 * out, 0)
+        s.icon:SetSize(18, 18)
         s.icon:SetTexture("Interface\\Cursor\\Crosshairs")
         s.icon:SetVertexColor(unpack(def.color))
-        s.glyph = s:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
-        s.glyph:SetPoint("TOPRIGHT", s, "TOPRIGHT", 0, 0)
-        s.glyph:SetSize(SIZE, 16)
+        jf.RoundIcon(s.icon)
+        s.glyph = s:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        s.glyph:SetPoint("CENTER", 11 * out, 0)
+        s.glyph:SetSize(26, 20)
         b.side = s
         b.sideColor = def.color
         UpdateGlyph(b)
@@ -1121,6 +1277,70 @@ local function CreatePanel(side, def)
     return f
 end
 
+-- full mode: three diamonds centered at the bottom. the 1-4 buttons, L1/R1 boxes and
+-- the grids move in here, rows 5-8 and 9-12 are extra buttons with their own bindings
+local DIAMOND_W, DIAMOND_H = SIZE * 2 + GAP, SIZE * 3 + GAP * 2
+local ROW_GAP = 22 -- was SIZE
+local function CreateFull()
+    fullFrame = CreateFrame("Frame", "JarStickFull", UIParent)
+    fullFrame:SetSize(DIAMOND_W * 3 + ROW_GAP * 2, DIAMOND_H)
+    fullFrame:SetFrameStrata("MEDIUM")
+    fullFrame:SetClampedToScreen(true)
+    fullFrame:Hide()
+    for r = 0, 2 do
+        local f = CreateFrame("Frame", "JarStickRow" .. r, fullFrame)
+        f:SetSize(DIAMOND_W, DIAMOND_H)
+        f:SetPoint("CENTER", fullFrame, "CENTER", ROW_X[r] * (DIAMOND_W + ROW_GAP), 0)
+        -- lit row: soft rounded amber frame
+        f.border = CreateFrame("Frame", nil, f)
+        f.border:SetPoint("TOPLEFT", -10, 10)
+        f.border:SetPoint("BOTTOMRIGHT", 10, -10)
+        local bf = jf.Shape(f.border, "round", "BACKGROUND", 1, 0.55, 0, 0.08)
+        bf:SetAllPoints()
+        local bl = jf.Shape(f.border, "roundline", "BORDER", 1, 0.67, 0.31, 0.85)
+        bl:SetAllPoints()
+        f.border:Hide()
+        if r > 0 then
+            local key = r == 1 and "PADLTRIGGER" or "PADRTRIGGER"
+            local glyph = GetBindingText(key, 1)
+            f.label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+            f.label:SetPoint("BOTTOM", f, "TOP", 0, 10)
+            f.label:SetText(glyph ~= "" and glyph or (r == 1 and "L2" or "R2"))
+            for i = 1, NUM_SLOTS do
+                local n, def = r * NUM_SLOTS + i, BUTTONS[i]
+                local b = CreateFrame("CheckButton", "JarStickFull" .. n, f, "ActionBarButtonTemplate")
+                b:SetSize(SIZE, SIZE)
+                b:SetPoint("CENTER", f, "CENTER", def.dx * (SIZE + GAP) / 2, def.dy * (SIZE + GAP))
+                b:SetAttribute("action", n)
+                b.padKey = def.key
+                if b.UpdateHotkeys then
+                    hooksecurefunc(b, "UpdateHotkeys", UpdateGlyph)
+                end
+                RoundFace(b)
+                fullButtons[n] = b
+            end
+        end
+        fullRows[r] = f
+    end
+end
+
+-- face buttons, bumper boxes and grids go to the full frame or back to the clusters
+local function PlaceButtons(full)
+    for i, def in ipairs(BUTTONS) do
+        if not def.bar then
+            local b = buttons[i]
+            local anchor = clusters[def.cluster]
+            if full then
+                anchor = def.target and fullRows[def.cluster == "left" and 1 or 2] or fullRows[0]
+            end
+            b:SetParent((full and def.target) and fullFrame or anchor)
+            b:ClearAllPoints()
+            b:SetPoint("CENTER", anchor, "CENTER", def.dx * (SIZE + GAP) / 2, def.dy * (SIZE + GAP))
+            if def.panel then ns.panels[def.panel]:SetParent(b:GetParent()) end
+        end
+    end
+end
+
 -- paging --------------------------------------------------------------------
 
 -- bar 1 only: forms, stealth etc. vehicles/possess/skyriding take over every bar
@@ -1141,6 +1361,7 @@ local function SetBarPages()
         driver:SetAttribute("barpage" .. i, db.bars[BAR_KEYS[i]])
     end
     driver:SetAttribute("selpage", db.pages.sel)
+    driver:SetAttribute("full", db.barMode == "full" and 1 or 0)
 end
 
 -- re-run the secure apply from out here, out of combat only
@@ -1153,6 +1374,9 @@ local function CreateDriver()
     driver = CreateFrame("Frame", "JarStickDriver", UIParent, "SecureHandlerStateTemplate")
     for i = 1, NUM_SLOTS do
         driver:SetFrameRef("button" .. i, buttons[i])
+    end
+    for n, b in pairs(fullButtons) do
+        driver:SetFrameRef("button" .. n, b)
     end
     driver:SetAttribute("nslots", NUM_SLOTS)
     SetBarPages()
@@ -1169,10 +1393,12 @@ local function CreateDriver()
         end
         page = page or 1
         local row = tonumber(self:GetAttribute("state-row")) or 0
-        for i = 1, self:GetAttribute("nslots") do
+        -- full mode: every button keeps its row, the triggers just light one up
+        if self:GetAttribute("full") == 1 then row = 0 end
+        for i = 1, 12 do
             local button = self:GetFrameRef("button" .. i)
             if button then
-                button:SetAttribute("action", (page - 1) * 12 + row * 4 + i)
+                button:SetAttribute("action", (page - 1) * 12 + (i <= 4 and row * 4 or 0) + i)
             end
         end
         self:SetAttribute("curpage", page)
@@ -1292,6 +1518,9 @@ ApplyBindings = function()
                 elseif def.bar then
                     -- dpad picks the bar, with or without a trigger held
                     SetOverrideBindingClick(bindOwner, false, key, "JarStickBarPick", def.key)
+                elseif db.barMode == "full" and FULL_ROW[mod] then
+                    -- full mode: L2/R2 + face clicks that rows own button
+                    SetOverrideBindingClick(bindOwner, false, key, "JarStickFull" .. (FULL_ROW[mod] * NUM_SLOTS + i), "LeftButton")
                 else
                     SetOverrideBindingClick(bindOwner, false, key, "JarStickButton" .. i, "LeftButton")
                 end
@@ -1317,6 +1546,19 @@ ApplyLayout = function()
             c:ClearAllPoints()
             c:SetPoint("CENTER", UIParent, "CENTER", pos.x, pos.y)
         end
+        -- a queued layout can beat Init out of the safe queue after a /reload in combat
+        if not fullFrame then return end
+        local full = db.barMode == "full"
+        PlaceButtons(full)
+        clusters.right:SetShown(not full)
+        if type(db.fullY) ~= "number" then db.fullY = math.floor(-(UIParent:GetHeight() / 2 - 110)) end
+        fullFrame:SetScale(db.scale)
+        fullFrame:ClearAllPoints()
+        -- fullY is screen units, the offset gets scaled with the frame
+        -- fullFrame:SetPoint("CENTER", UIParent, "CENTER", 0, db.fullY)
+        fullFrame:SetPoint("CENTER", UIParent, "CENTER", 0, db.fullY / db.scale)
+        fullFrame:SetShown(full)
+        PaintRows()
     end)
 end
 
@@ -1345,7 +1587,8 @@ local function MoveClusters(_, elapsed)
     local hw, hh = UIParent:GetWidth() / 2 / s, UIParent:GetHeight() / 2 / s
     db.left.x = math.max(-hw, math.min(hw, db.left.x + moveX * step))
     db.left.y = math.max(-hh, math.min(hh, db.left.y + moveY * step))
-    if db.mirror then MirrorFrom("left") end
+    -- full mode only moves the dpad, the right side lives in the center bars
+    if db.mirror and db.barMode ~= "full" then MirrorFrom("left") end
     ApplyLayout()
     if ns.RefreshConfig then ns.RefreshConfig() end
 end
@@ -1373,7 +1616,8 @@ local function SetPadMove(on)
     moveX, moveY = 0, 0
     mover:SetShown(on)
     if overlay == "SPECIAL" then buttons[3].special:SetText(on and "Lock" or "Unlock") end
-    Print(on and "clusters unlocked, the left stick moves them. L2 + R2 + X locks" or "clusters locked")
+    local what = db.barMode == "full" and "d-pad" or "clusters"
+    Print(on and (what .. " unlocked, the left stick moves it. L2 + R2 + X locks") or (what .. " locked"))
     if ns.RefreshConfig then ns.RefreshConfig() end
 end
 
@@ -1624,6 +1868,7 @@ local function Init()
     for side, def in pairs(PANELS) do
         ns.panels[side] = CreatePanel(side, def)
     end
+    CreateFull()
 
     bindOwner = CreateFrame("Frame", "JarStickBindings", UIParent)
 
@@ -1664,9 +1909,13 @@ local function Init()
         local d = self:GetFrameRef("driver")
         d:SetAttribute("selheld", down and 1 or 0)
         d:RunAttribute("apply")
-        -- start backs out of the wheel while select is held
+        -- start backs out of the wheel while select is held. X / B / Y become chat,
+        -- quest list and chat filter (JarStickSel* below), A keeps its slot
         if down then
             self:SetBindingClick(true, "PADFORWARD", "JarStickWheelCancel", "LeftButton")
+            self:SetBindingClick(true, "PAD3", "JarStickSelX", "LeftButton")
+            self:SetBindingClick(true, "PAD2", "JarStickSelB", "LeftButton")
+            self:SetBindingClick(true, "PAD4", "JarStickSelY", "LeftButton")
         else
             self:ClearBindings()
         end
@@ -1674,6 +1923,22 @@ local function Init()
     sel:HookScript("OnClick", function(_, _, down)
         if down then OnSelectDown() else OnSelectUp() end
     end)
+
+    -- select + face button actions. plain buttons, the bindings above click them
+    local function SelAction(name, fn)
+        local b = CreateFrame("Button", name, UIParent)
+        b:RegisterForClicks("AnyDown")
+        b:SetScript("OnClick", function()
+            -- not a select tap anymore
+            if ns.SelectUsed then ns.SelectUsed() end
+            fn()
+            ns.overlayDirty = true
+            UpdateOverlay()
+        end)
+    end
+    SelAction("JarStickSelX", function() if ns.ToggleChat then ns.ToggleChat() end end)
+    SelAction("JarStickSelB", function() if jf.ToggleQuestsMinimized then jf.ToggleQuestsMinimized() end end)
+    SelAction("JarStickSelY", function() if ns.CycleChatFilter then ns.CycleChatFilter() end end)
     ApplyLayout()
     ApplyLock()
     ApplyBindings()
@@ -1703,6 +1968,7 @@ events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("GAME_PAD_CONNECTED")
 events:RegisterEvent("GAME_PAD_DISCONNECTED")
+events:RegisterEvent("GAME_PAD_ACTIVE_CHANGED")
 events:RegisterEvent("MODIFIER_STATE_CHANGED")
 events:RegisterEvent("CVAR_UPDATE")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -1759,6 +2025,8 @@ events:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "GAME_PAD_CONNECTED" or event == "GAME_PAD_DISCONNECTED" then
         -- ids can shuffle on a replug, give the list a second to settle
         C_Timer.After(1, ApplyDevice)
+    elseif event == "GAME_PAD_ACTIVE_CHANGED" then
+        if db and arg1 then ApplyStickInvert() end
     elseif event == "PLAYER_REGEN_ENABLED" then
         FlushSafeQueue()
     elseif event == "PLAYER_REGEN_DISABLED" then
@@ -1826,6 +2094,13 @@ ns.BarKeyForPage = function(page)
     end
 end
 ns.SelectHeld = function() return selectHeld end
+ns.SlotButton = SlotButton
+ns.SetBarMode = function(mode)
+    db.barMode = mode
+    ApplyLayout()
+    ApplyBindings()
+    RefreshPageDriver()
+end
 ns.HealthCurve = HealthCurve
 ns.DispelColor = DispelColor
 

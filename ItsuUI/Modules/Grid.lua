@@ -89,7 +89,7 @@ ns.grid = {
 SLASH_JARGRID1 = "/grid"
 SlashCmdList["JARGRID"] = function()
     ns.grid.Toggle()
-    ns.RefreshPanel("Tools")
+    ns.RefreshPanel("Grid + Memory")
 end
 
 end)

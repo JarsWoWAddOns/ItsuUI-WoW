@@ -55,7 +55,10 @@ local function ApplyLayout()
         bar:SetSize(DB.vertical and DB.size or length, DB.vertical and length or DB.size)
         bar:EnableMouse(unlocked)
         bar.unlockBox:SetShown(unlocked and numForms > 0)
-        bar.label:SetShown(unlocked and numForms > 0)
+        -- bar.label:SetShown(unlocked and numForms > 0)
+        -- the drag tab has the name now
+        bar.label:Hide()
+        bar.dragTab:SetShown(unlocked and numForms > 0)
 
         for i, btn in ipairs(buttons) do
             btn:SetShown(i <= numForms)
@@ -163,6 +166,7 @@ local function CreateBar()
         ApplyLayout()
         ns.RefreshPanel("Stance Bar")
     end)
+    bar.dragTab = ns.AddDragTab(bar, "Stance Bar", function() return GetNumShapeshiftForms() > 0 end)
 
     bar.unlockBox = bar:CreateTexture(nil, "BACKGROUND")
     bar.unlockBox:SetPoint("TOPLEFT", -2, 2)
@@ -209,7 +213,7 @@ eventFrame:SetScript("OnEvent", function(self, event)
     end
 end)
 
-ns.RegisterPanel(27, "Stance Bar", function(b)
+ns.RegisterPanel(20.3, "Stance Bar", function(b)
     local function Look(key)
         return function() return DB[key] end,
             function(v) DB[key] = v; UpdateAll() end
@@ -238,6 +242,6 @@ ns.RegisterPanel(27, "Stance Bar", function(b)
 
     b:Header("Text")
     b:Check("Show keybinds", Look("showKeybinds"))
-end)
+end, "Action Bars")
 
 end)

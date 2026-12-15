@@ -74,10 +74,10 @@ ns.RegisterModule("controller", "Controller", function()
 
     -- controls ------------------------------------------------------------------
 
-    ns.RegisterPanel(22.1, "Controls", function(b)
+    ns.RegisterPanel(30.1, "Controls", function(b)
         local db = js.db
         b:Header("Sticks")
-        b:Toggle("Mouse mode button", { { "R3", "R3" }, { "L3", "L3" } },
+        b:Toggle("Mouse mode button", { { "L3", "L3" }, { "R3", "R3" } },
             function() return db.mouseStick end,
             function(v) db.mouseStick = v; js.ApplyBindings() end)
         b:Note("The other stick click jumps. In mouse mode the right stick moves the cursor, R1 left clicks and L1 right clicks.")
@@ -107,6 +107,8 @@ ns.RegisterModule("controller", "Controller", function()
         b:Check("Center crosshair  (the X prompt under it shows either way)", Key("reticle", js.UpdateReticle))
         b:Slider("Crosshair and prompt size", 0.5, 3, 0.1, function() return db.reticleScale end,
             function(v) db.reticleScale = v; js.UpdateReticle() end, Fmt(1))
+        b:Slider("Prompt distance below the crosshair", 0, 300, 2, function() return db.promptGap end,
+            function(v) db.promptGap = v; js.UpdateReticle() end, Fmt(0))
         b:Check("X interacts in combat too", Key("interactInCombat", js.ApplyInteract))
         b:Check("Blizzard's hand marker on the object you're facing", Key("objectIcon", js.ApplyObjectIcon))
         b:Note("X uses the NPC or object in front of you. With a gossip, quest, loot or bag window open the pad drives that window: a legend shows what X / A / B / Y do and the d-pad moves the cursor.")
@@ -128,7 +130,7 @@ ns.RegisterModule("controller", "Controller", function()
 
     -- layout --------------------------------------------------------------------
 
-    ns.RegisterPanel(22.2, "Layout", function(b)
+    ns.RegisterPanel(30.2, "Layout", function(b)
         local db = js.db
         local halfW, halfH = math.floor(UIParent:GetWidth() / 2), math.floor(UIParent:GetHeight() / 2)
         local function Pos(side, axis)
@@ -138,15 +140,37 @@ ns.RegisterModule("controller", "Controller", function()
                 js.ApplyLayout()
             end
         end
+        -- full has no right cluster, grey out the rows that only move it
+        local function GreyInFull(f)
+            local function Sync()
+                local full = db.barMode == "full"
+                f:SetAlpha(full and 0.35 or 1)
+                for _, c in ipairs({ f:GetChildren() }) do
+                    c:EnableMouse(not full)
+                    c:EnableMouseWheel(not full)
+                end
+            end
+            b:OnRefresh(Sync)
+            Sync()
+        end
+        b:Header("Bar style")
+        Choice(b, "Action bars", {
+            { "Compact: d-pad and face buttons in the corners", "compact" },
+            { "Full: all 12 slots centered, L2 row left, R2 row right", "full" },
+        }, function() return db.barMode end, js.SetBarMode)
+        b:Slider("Full bars height  (from screen center)", -halfH, halfH, 1, function() return db.fullY or 0 end,
+            function(v) db.fullY = v; js.ApplyLayout() end, Fmt(0))
+        b:Note("Full keeps the d-pad as its own cluster. The pad mover and the left cluster sliders only move the d-pad, Scale covers both. The right cluster settings are greyed out.")
+
         b:Header("Clusters")
         b:Check("Lock clusters", Key("locked", js.ApplyLock))
         b:Note("Unlocked, drag them with the mouse. On the pad: L2 + R2 + X unlocks and the left stick moves them, X again locks.")
-        b:Check("Mirror the right cluster to the left one", Key("mirror", function()
+        GreyInFull(b:Check("Mirror the right cluster to the left one", Key("mirror", function()
             if db.mirror then
                 js.MirrorFrom("left")
                 js.ApplyLayout()
             end
-        end))
+        end)))
         b:Check("Show pad glyphs on the buttons", Key("showGlyphs", js.RefreshGlyphs))
         b:Slider("Scale", 0.5, 2, 0.05, function() return db.scale end,
             function(v) db.scale = v; js.ApplyLayout() end, Fmt(2))
@@ -155,22 +179,19 @@ ns.RegisterModule("controller", "Controller", function()
         local ly, sy = Pos("left", "y")
         b:Slider("Left cluster Y  (from screen center)", -halfH, halfH, 1, ly, sy, Fmt(0))
         local rx, srx = Pos("right", "x")
-        b:Slider("Right cluster X  (only with mirror off)", -halfW, halfW, 1, rx, srx, Fmt(0))
+        GreyInFull(b:Slider("Right cluster X  (only with mirror off)", -halfW, halfW, 1, rx, srx, Fmt(0)))
         local ry, sry = Pos("right", "y")
-        b:Slider("Right cluster Y  (only with mirror off)", -halfH, halfH, 1, ry, sry, Fmt(0))
+        GreyInFull(b:Slider("Right cluster Y  (only with mirror off)", -halfH, halfH, 1, ry, sry, Fmt(0)))
         b:Buttons({ { "Reset Positions", function()
             js.ResetPositions()
             b:Refresh()
         end, 160 } })
-
-        b:Header("Book")
-        b:Slider("Spellbook and talents window scale", 0.8, 2, 0.05, function() return db.configScale end,
-            function(v) db.configScale = v end, Fmt(2))
+        -- book scale moved to Menus, next to where the book is explained
     end, GROUP)
 
     -- bars ----------------------------------------------------------------------
 
-    ns.RegisterPanel(22.3, "Bars", function(b)
+    ns.RegisterPanel(30.3, "Bars", function(b)
         local db = js.db
         local function Bar(key) return function() return db.bars[key] end, function(v) db.bars[key] = v; js.RefreshPageDriver() end end
         local function Page(key) return function() return db.pages[key] end, function(v) db.pages[key] = v; js.RefreshPageDriver() end end
@@ -204,12 +225,15 @@ ns.RegisterModule("controller", "Controller", function()
 
     -- menus ---------------------------------------------------------------------
 
-    ns.RegisterPanel(22.4, "Menus", function(b)
+    ns.RegisterPanel(30.4, "Menus", function(b)
         local db = js.db
         b:Header("Select menu  (tap Select)")
-        b:Note("Tap Select for the menu: d-pad picks, X opens, B or another tap closes. Out of combat only. A window opened from it turns the cursor on, closing it turns it off. Holding Select still pages the face buttons to the bar picked on the Bars page (Action Bar 6 by default), and L2 / R2 zoom while it is held.")
+        b:Note("Tap Select for the menu: d-pad picks, X opens, B or another tap closes. Out of combat only. A window opened from it turns the cursor on, closing it turns it off. Holding Select still pages the face buttons to the bar picked on the Bars page (Action Bar 6 by default), and L2 / R2 zoom while it is held. Hold Select for 2 seconds without pressing anything else to hide or show the chat windows.")
         b:Note("Start opens the game menu: d-pad picks, X selects, B goes back to the game. On the flight map the d-pad hops between flight points, Y switches to an A-Z list, X flies.")
         b:Note("Spellbook and Talents in the menu open Blizzard's own windows. The pad book is L2 + R2 + A (spells) and L2 + R2 + Y (talents). X picks a spell up, then press a face button to put it there. The d-pad switches bars, hold L2 or R2 for slots 5-12, L1 or R1 to drop it into a spare grid. Start cancels. Out of combat only.")
+        b:Slider("Pad spellbook and talents window scale", 0.8, 2, 0.05, function() return db.configScale end,
+            function(v) db.configScale = v end, Fmt(2))
+        b:Note("Itsu:UI is the last tile in the menu. In this window the d-pad walks the settings, X picks, left / right change a value, L1 / R1 flip pages, Y jumps to search.")
 
         b:Header("Special layer  (hold L2 + R2)")
         b:Note("Fixed, nothing pages over it: the d-pad toggles a raid marker on your target, A opens the pad spellbook, Y the talents, X unlocks the clusters, B summons a favorite mount or dismounts.")
@@ -233,7 +257,7 @@ ns.RegisterModule("controller", "Controller", function()
 
     -- profiles ------------------------------------------------------------------
 
-    ns.RegisterPanel(22.5, "Profiles", function(b)
+    ns.RegisterPanel(30.5, "Profiles", function(b)
         b:Header("Profiles")
         b:Text(function()
             local cur = js.CurrentProfile()

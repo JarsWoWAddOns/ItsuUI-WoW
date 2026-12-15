@@ -1712,7 +1712,7 @@ SlashCmdList["JG13"] = function(msg)
         return
     end
 
-    ns.OpenConfig("Action Bars")
+    ns.OpenConfig("Keyboard Bars")
 end
 
 -------------------------------------------------------------------------------
@@ -1758,14 +1758,14 @@ if LibKeyBound then
     keyMap:SetFrameStrata("FULLSCREEN_DIALOG")
     keyMap:SetPoint("CENTER")
     keyMap:SetSize(24 + PITCH * 15.5 - GAP, 24 + PITCH * 4 - GAP + 22)
-    keyMap:SetBackdrop(ns.BACKDROP)
-    keyMap:SetBackdropColor(unpack(ns.UI.bg))
-    keyMap:SetBackdropBorderColor(unpack(ns.UI.border))
+    -- keyMap:SetBackdrop(ns.BACKDROP)
+    ns.Glass(keyMap, 0.88, "round", true)
     keyMap:Hide()
 
     local keys = {}
     local function AddKey(key, label, x, row)
-        local tex = keyMap:CreateTexture(nil, "ARTWORK")
+        -- rounded keycaps, tinted in RefreshKeyMap
+        local tex = ns.Shape(keyMap, "round", "ARTWORK")
         tex:SetSize(SIZE, SIZE)
         tex:SetPoint("TOPLEFT", 12 + x, -12 - row * PITCH)
         tex.label = keyMap:CreateFontString(nil, "OVERLAY")
@@ -1806,7 +1806,7 @@ if LibKeyBound then
             elseif action and action ~= "" then
                 color = YELLOW
             end
-            tex:SetColorTexture(color[1], color[2], color[3], 1)
+            tex:SetVertexColor(color[1], color[2], color[3], 0.9)
             tex.label:SetFont(font, 13, "")
         end
     end
@@ -1826,35 +1826,7 @@ if LibKeyBound then
     LibKeyBound.RegisterCallback(keyMap, "LIBKEYBOUND_DISABLED", function() keyMap:Hide() end)
 end
 
-ns.RegisterPanel(20, "Action Bars", function(b)
-    b:Header("Profiles")
-    b:Text(function()
-        return "Spec: " .. GetCurrentSpecName() .. "  |  Layout: " .. (currentLayoutName or "(none)")
-    end)
-    local nameRow = b:Input("Layout Name", function() return currentLayoutName end)
-    b:Buttons({
-        { "Save", function()
-            local name = nameRow.box:GetText():trim()
-            if name ~= "" then SaveLayout(name) end
-        end, 100 },
-        { "Delete", function()
-            local name = nameRow.box:GetText():trim()
-            if name ~= "" then DeleteLayout(name) end
-        end, 100 },
-    })
-    b:Dropdown("Load Layout",
-        function() return currentLayoutName or "Select a layout..." end,
-        function(_, root)
-            local names = GetSortedLayoutNames()
-            if #names == 0 then
-                root:CreateTitle("No saved layouts")
-                return
-            end
-            for _, name in ipairs(names) do
-                root:CreateButton(name, function() LoadLayout(name) end)
-            end
-        end)
-
+ns.RegisterPanel(20.1, "Keyboard Bars", function(b)
     b:Header("Appearance")
     b:Toggle("Layout", { { "G13", "G13" }, { "Keyzen", "Keyzen" }, { "Traditional", "Traditional" } },
         function() return activeProfile.layoutMode end,
@@ -1908,6 +1880,34 @@ ns.RegisterPanel(20, "Action Bars", function(b)
             function(v) return "Page " .. v end)
     end
 
+    b:Header("Profiles")
+    b:Text(function()
+        return "Spec: " .. GetCurrentSpecName() .. "  |  Layout: " .. (currentLayoutName or "(none)")
+    end)
+    local nameRow = b:Input("Layout Name", function() return currentLayoutName end)
+    b:Buttons({
+        { "Save", function()
+            local name = nameRow.box:GetText():trim()
+            if name ~= "" then SaveLayout(name) end
+        end, 100 },
+        { "Delete", function()
+            local name = nameRow.box:GetText():trim()
+            if name ~= "" then DeleteLayout(name) end
+        end, 100 },
+    })
+    b:Dropdown("Load Layout",
+        function() return currentLayoutName or "Select a layout..." end,
+        function(_, root)
+            local names = GetSortedLayoutNames()
+            if #names == 0 then
+                root:CreateTitle("No saved layouts")
+                return
+            end
+            for _, name in ipairs(names) do
+                root:CreateButton(name, function() LoadLayout(name) end)
+            end
+        end)
+
     b:Header("Actions")
     local keybindText = "Set Keybinds"
     local row = b:Buttons({
@@ -1941,11 +1941,11 @@ ns.RegisterPanel(20, "Action Bars", function(b)
     end
 
     RefreshConfigUI = function()
-        ns.RefreshPanel("Action Bars")
+        ns.RefreshPanel("Keyboard Bars")
     end
-end)
+end, "Action Bars")
 
-ns.RegisterPanel(25, "Focus Bars", function(b)
+ns.RegisterPanel(20.2, "Focus Bars", function(b)
     local bar = 1
     local function Cfg() return GetOrCreateFocusRowConfig(bar) end
     local function Save() PersistActiveFocusProfile(bar) end
@@ -2108,7 +2108,7 @@ ns.RegisterPanel(25, "Focus Bars", function(b)
     end
     RefreshFocusConfigUI[1] = RefreshFocusPanel
     RefreshFocusConfigUI[2] = RefreshFocusPanel
-end)
+end, "Action Bars")
 
 OnModuleLoad()
 

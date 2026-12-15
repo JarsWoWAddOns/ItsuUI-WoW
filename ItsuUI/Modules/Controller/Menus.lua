@@ -3,6 +3,7 @@
 -- Game menu (Start): d-pad walks Blizzard's buttons, X is a real key press on the picked one
 --   through a secure click proxy, so Log Out / Exit / Edit Mode stay untainted.
 -- Flight map: d-pad hops between flight points, Y flips to an A-Z list, X flies, B closes.
+-- World map: d-pad hops between quest pins, X focuses (super track), Y tracks / untracks.
 -- Interact.lua binds the keys and asks MenuNav() what is up.
 
 local _, jf = ...
@@ -13,7 +14,8 @@ local WHITE = "Interface\\Buttons\\WHITE8X8"
 local STYLE = {
     bg = { 0.10, 0.10, 0.12, 0.92 },
     border = { 0.25, 0.25, 0.28, 1 },
-    title = { 1.0, 0.82, 0.0 },
+    -- title = { 1.0, 0.82, 0.0 },
+    title = { 0.96, 0.96, 0.97 },
     dim = { 0.6, 0.6, 0.6 },
 }
 
@@ -42,7 +44,8 @@ local function ListFrame(name, width, rowH, maxRows)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:Hide()
-    Backdrop(f)
+    -- Backdrop(f)
+    jf.Glass(f, 0.84, "round", true)
     f.title = Text(f, 16)
     f.title:SetPoint("TOPLEFT", 12, -12)
     f.title:SetTextColor(unpack(STYLE.title))
@@ -51,9 +54,8 @@ local function ListFrame(name, width, rowH, maxRows)
         local r = CreateFrame("Button", nil, f)
         r:SetSize(width - 24, rowH - 2)
         r:SetPoint("TOPLEFT", 12, -(40 + (i - 1) * rowH))
-        r.hover = r:CreateTexture(nil, "BACKGROUND")
+        r.hover = jf.Shape(r, "round", "BACKGROUND", 1, 1, 1, 0.06)
         r.hover:SetAllPoints()
-        r.hover:SetColorTexture(1, 1, 1, 0.07)
         r.hover:Hide()
         r.icon = r:CreateTexture(nil, "ARTWORK")
         r.icon:SetSize(rowH - 8, rowH - 8)
@@ -75,9 +77,27 @@ end
 
 -- select menu ---------------------------------------------------------------------
 
-local sel = ListFrame("JarStickSelMenu", 300, 36, #ns.MenuItems)
+-- local sel = ListFrame("JarStickSelMenu", 300, 36, #ns.MenuItems)
+-- tiles, 3 across, round icons. the d-pad moves in all four directions
+local COLS, TILE_W, TILE_H, TILE_GAP = 3, 140, 84, 8
+local count = #ns.MenuItems
+local tileRows = math.ceil(count / COLS)
+local sel = CreateFrame("Frame", "JarStickSelMenu", UIParent)
+sel:SetSize(COLS * TILE_W + (COLS - 1) * TILE_GAP + 40, tileRows * TILE_H + (tileRows - 1) * TILE_GAP + 76)
 sel:SetPoint("CENTER", 0, 30)
+sel:SetFrameStrata("DIALOG")
+sel:SetClampedToScreen(true)
+sel:EnableMouse(true)
+sel:Hide()
+jf.Glass(sel, 0.84, "round", true)
+sel.title = Text(sel, 20)
+sel.title:SetPoint("TOPLEFT", 20, -16)
+sel.title:SetTextColor(0.96, 0.96, 0.97)
 sel.title:SetText("Menu")
+-- name of the picked one, top right
+sel.sub = Text(sel, 13)
+sel.sub:SetPoint("TOPRIGHT", -20, -21)
+sel.sub:SetTextColor(0.60, 0.60, 0.64)
 sel.pick = 1
 
 local function OpenPick(i)
@@ -86,14 +106,54 @@ local function OpenPick(i)
     if it then ns.OpenMenuItem(it) end
 end
 
-for i, it in ipairs(ns.MenuItems) do
-    local r = sel.rows[i]
-    r.icon:SetTexture(it.icon)
-    r.label:SetText(it.name)
-    r:SetScript("OnClick", function() OpenPick(i) end)
+-- the picked tile glows amber, the rest stay glass
+local function PaintSel()
+    for i, t in ipairs(sel.tiles) do
+        local on = i == sel.pick
+        t.fill:SetVertexColor(on and 1 or 1, on and 0.55 or 1, on and 0 or 1, on and 0.16 or 0.035)
+        t.line:SetVertexColor(on and 1 or 1, on and 0.67 or 1, on and 0.31 or 1, on and 0.85 or 0.06)
+        t.glow:SetShown(on)
+        t.label:SetTextColor(on and 1 or 0.84, on and 0.82 or 0.84, on and 0.63 or 0.86)
+    end
+    local it = ns.MenuItems[sel.pick]
+    sel.sub:SetText(it and it.name or "")
 end
-sel:Fit(#ns.MenuItems)
-sel:SetScript("OnShow", function(self) self.pick = 1 end)
+
+sel.tiles = {}
+for i, it in ipairs(ns.MenuItems) do
+    local t = CreateFrame("Button", nil, sel)
+    t:SetSize(TILE_W, TILE_H)
+    local c, r = (i - 1) % COLS, math.floor((i - 1) / COLS)
+    t:SetPoint("TOPLEFT", 20 + c * (TILE_W + TILE_GAP), -56 - r * (TILE_H + TILE_GAP))
+    t.glow = jf.Shape(t, "round", "BACKGROUND", 1, 0.55, 0, 0.22, -2)
+    t.glow:SetPoint("TOPLEFT", -4, 4)
+    t.glow:SetPoint("BOTTOMRIGHT", 4, -4)
+    t.fill = jf.Shape(t, "round", "BACKGROUND")
+    t.fill:SetAllPoints()
+    t.line = jf.Shape(t, "roundline", "BORDER")
+    t.line:SetAllPoints()
+    t.icon = t:CreateTexture(nil, "ARTWORK")
+    t.icon:SetSize(38, 38)
+    t.icon:SetPoint("TOP", 0, -12)
+    t.icon:SetTexture(it.icon)
+    jf.RoundIcon(t.icon)
+    t.ring = jf.Shape(t, "ring", "OVERLAY", 0, 0, 0, 0.7)
+    t.ring:SetPoint("TOPLEFT", t.icon, "TOPLEFT", -2, 2)
+    t.ring:SetPoint("BOTTOMRIGHT", t.icon, "BOTTOMRIGHT", 2, -2)
+    t.label = Text(t, 13)
+    t.label:SetPoint("BOTTOM", 0, 10)
+    t.label:SetText(it.name)
+    t:SetScript("OnEnter", function()
+        sel.pick = i
+        PaintSel()
+    end)
+    t:SetScript("OnClick", function() OpenPick(i) end)
+    sel.tiles[i] = t
+end
+sel:SetScript("OnShow", function(self)
+    self.pick = 1
+    PaintSel()
+end)
 
 -- tap Select: Wheel.lua calls this. out of combat only, the pad cant be handed over in combat
 ns.ToggleSelMenu = function()
@@ -103,19 +163,27 @@ end
 
 local selNav = {
     Key = function(key)
-        local n = #ns.MenuItems
         if key == "PADDUP" then
-            sel.pick = Wrap(sel.pick - 1, n)
+            sel.pick = Wrap(sel.pick - COLS, count)
         elseif key == "PADDDOWN" then
-            sel.pick = Wrap(sel.pick + 1, n)
+            sel.pick = Wrap(sel.pick + COLS, count)
+        elseif key == "PADDLEFT" then
+            sel.pick = Wrap(sel.pick - 1, count)
+        elseif key == "PADDRIGHT" then
+            sel.pick = Wrap(sel.pick + 1, count)
         elseif key == "PAD3" then
             OpenPick(sel.pick)
+            return
         elseif key == "PAD2" then
             sel:Hide()
+            return
         end
+        PaintSel()
     end,
-    Current = function() return sel.rows[sel.pick] end,
-    Legend = function() return { { "PAD3", "Open" }, { "PAD2", "Close" }, { "NAV", "Pick" } } end,
+    -- the tile paints itself, no pulsing cursor on top
+    -- Current = function() return sel.rows[sel.pick] end,
+    Current = function() return nil end,
+    Legend = function() return { { "PAD3", "Open" }, { "PAD2", "Close" }, { "NAV", "Move" } } end,
     Anchor = function() return sel end,
 }
 
@@ -215,10 +283,11 @@ local function Nodes(map)
     return list
 end
 
--- the route line + cost tooltip, same as mousing over the point
+-- the route line + cost tooltip, same as mousing over the point. the world map uses it too
+local hovered
 local function Unhover()
-    local f = taxi.hovered
-    taxi.hovered = nil
+    local f = hovered
+    hovered = nil
     if not f then return end
     if f.OnMouseLeave then
         f:OnMouseLeave()
@@ -228,9 +297,9 @@ local function Unhover()
 end
 
 local function Hover(f)
-    if taxi.hovered == f then return end
+    if hovered == f then return end
     Unhover()
-    taxi.hovered = f
+    hovered = f
     if f.OnMouseEnter then
         f:OnMouseEnter()
     elseif f:GetScript("OnEnter") then
@@ -248,23 +317,30 @@ local function Find(nodes, slot)
     return nodes[1]
 end
 
--- nearest point that way, sideways drift costs double. same rule as the bag cursor
-local function Hop(key, nodes)
-    local cur = Find(nodes, taxi.slot)
+-- screen coords, map pins dont all share one scale
+local function ScreenCenter(f)
+    local x, y = f:GetCenter()
+    if not x then return end
+    local s = f:GetEffectiveScale()
+    return x * s, y * s
+end
+
+-- nearest point that way from cur, sideways drift costs double. same rule as the bag cursor
+local function Hop(key, nodes, cur)
     if not cur then return end
-    local cx, cy = cur.frame:GetCenter()
+    local cx, cy = ScreenCenter(cur.frame)
     local vx, vy = 0, 0
     if key == "PADDUP" then vy = 1 elseif key == "PADDDOWN" then vy = -1 elseif key == "PADDLEFT" then vx = -1 else vx = 1 end
     local best, score
     for _, n in ipairs(nodes) do
-        local x, y = n.frame:GetCenter()
+        local x, y = ScreenCenter(n.frame)
         if x and cx then
             local dx, dy = x - cx, y - cy
             local fwd, side = dx * vx + dy * vy, math.abs(dx * vy - dy * vx)
             if fwd > 1 and (not score or fwd + side * 2 < score) then best, score = n, fwd + side * 2 end
         end
     end
-    if best then taxi.slot = best.slot end
+    return best
 end
 
 -- A-Z, without the one you are standing at
@@ -344,7 +420,10 @@ local taxiNav = {
             if key == "PADDUP" then taxi.pick = Wrap(taxi.pick - 1, n) end
             if key == "PADDDOWN" then taxi.pick = Wrap(taxi.pick + 1, n) end
         elseif key:find("^PADD") then
-            Hop(key, Nodes(map))
+            -- Hop(key, Nodes(map))
+            local nodes = Nodes(map)
+            local best = Hop(key, nodes, Find(nodes, taxi.slot))
+            if best then taxi.slot = best.slot end
         end
     end,
     Current = TaxiCurrent,
@@ -370,11 +449,121 @@ end
 HookTaxi(TaxiFrame)
 HookTaxi(FlightMapFrame)
 
+-- world map quests --------------------------------------------------------------------
+-- quest log pins and world quests, keyed by questID since the pins get recycled on refresh
+
+local wm = { id = nil }
+local QUEST_PINS = { QuestPinTemplate = false, WorldQuestPinTemplate = true }
+
+local function MapShown()
+    return WorldMapFrame and WorldMapFrame:IsShown()
+end
+
+-- only pins inside the visible part of the map, zoomed in the rest are off the edge
+local function InView(f, box)
+    local x, y = ScreenCenter(f)
+    local s = box:GetEffectiveScale()
+    local l, b, w, h = box:GetRect()
+    return x and l and x >= l * s and x <= (l + w) * s and y >= b * s and y <= (b + h) * s
+end
+
+local function QuestNodes()
+    local list = {}
+    local box = WorldMapFrame.ScrollContainer or WorldMapFrame
+    local focus = C_SuperTrack.GetSuperTrackedQuestID()
+    for template, wq in pairs(QUEST_PINS) do
+        for pin in WorldMapFrame:EnumeratePinsByTemplate(template) do
+            if pin.questID and pin:IsVisible() and InView(pin, box) then
+                list[#list + 1] = { frame = pin, slot = pin.questID, wq = wq, current = pin.questID == focus }
+            end
+        end
+    end
+    return list
+end
+
+local function Watched(id)
+    return C_QuestLog.GetQuestWatchType(id) ~= nil
+end
+
+-- X: same as clicking the pin, minus the auto track Blizzard does on top
+local function Focus(n)
+    if C_SuperTrack.GetSuperTrackedQuestID() == n.slot then
+        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+        C_SuperTrack.ClearAllSuperTracked()
+    else
+        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+        C_SuperTrack.SetSuperTrackedQuestID(n.slot)
+    end
+end
+
+-- Y: the objective tracker list. world quests have their own watch calls
+local function ToggleWatch(n)
+    local id, on = n.slot, Watched(n.slot)
+    PlaySound(on and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+    if n.wq then
+        if on then QuestUtil.UntrackWorldQuest(id) else QuestUtil.TrackWorldQuest(id, Enum.QuestWatchType.Manual) end
+    elseif on then
+        if QuestUtil.CanRemoveQuestWatch() then C_QuestLog.RemoveQuestWatch(id) end
+    else
+        C_QuestLog.AddQuestWatch(id)
+    end
+end
+
+local function MapCurrent()
+    local n = Find(QuestNodes(), wm.id)
+    if not n then
+        Unhover()
+        return
+    end
+    wm.id = n.slot
+    Hover(n.frame)
+    return n.frame
+end
+
+local mapNav = {
+    Key = function(key)
+        local nodes = QuestNodes()
+        local n = Find(nodes, wm.id)
+        if key == "PAD3" and n then
+            Focus(n)
+        elseif key == "PAD4" and n then
+            ToggleWatch(n)
+        elseif key == "PAD2" then
+            HideUIPanel(WorldMapFrame)
+        elseif key:find("^PADD") then
+            local best = Hop(key, nodes, n)
+            if best then wm.id = best.slot end
+        end
+    end,
+    Current = MapCurrent,
+    Legend = function()
+        local n = Find(QuestNodes(), wm.id)
+        local focused = n and C_SuperTrack.GetSuperTrackedQuestID() == n.slot
+        local watched = n and Watched(n.slot)
+        return { { "PAD3", focused and "Unfocus" or "Focus" }, { "PAD4", watched and "Untrack" or "Track" },
+            { "PAD2", "Close" }, { "NAV", "Quest" } }
+    end,
+}
+
+local function HookMap()
+    if not WorldMapFrame or hooked[WorldMapFrame] then return end
+    hooked[WorldMapFrame] = true
+    WorldMapFrame:HookScript("OnHide", function()
+        Unhover()
+        wm.id = nil
+    end)
+end
+HookMap()
+
 -- for Interact.lua: whichever of these is up drives the pad. game menu sits on top
 ns.MenuNav = function()
     if GameMenuFrame and GameMenuFrame:IsShown() then return gmNav end
     if sel:IsShown() then return selNav end
+    -- Itsu:UI config window, Config.lua
+    local cfg = jf.ConfigNav and jf.ConfigNav()
+    if cfg then return cfg end
     if TaxiMap() then return taxiNav end
+    if MapShown() then return mapNav end
 end
 
 local ev = CreateFrame("Frame")
@@ -385,6 +574,9 @@ ev:SetScript("OnEvent", function(_, event, name)
         sel:Hide()
     elseif name == "Blizzard_FlightMap" then
         HookTaxi(FlightMapFrame)
+        if ns.AttachLateProbes then ns.AttachLateProbes() end
+    elseif name == "Blizzard_WorldMap" then
+        HookMap()
         if ns.AttachLateProbes then ns.AttachLateProbes() end
     end
 end)

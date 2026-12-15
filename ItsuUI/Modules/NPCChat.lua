@@ -23,10 +23,11 @@ local JarsNPCChatDB = ns.db.npc
 local STYLE = {
     bg        = { 0.10, 0.10, 0.12, 0.92 },
     border    = { 0.25, 0.25, 0.28, 1 },
-    title     = { 1.0, 0.82, 0.0 },
+    -- title     = { 1.0, 0.82, 0.0 },
+    title     = { 1.0, 0.70, 0.36 },
     body      = { 0.95, 0.95, 0.95 },
     option    = { 0.6, 0.85, 1.0 },
-    optHover  = { 1.0, 0.82, 0.0 },
+    optHover  = { 1.0, 0.70, 0.36 },
 }
 
 ---------------------------------------------------------------------------
@@ -74,14 +75,8 @@ tinsert(UISpecialFrames, "JarsNPCChatFrame")
 ---------------------------------------------------------------------------
 local bubble = CreateFrame("Frame", "JarsNPCChatBubble", mainFrame, "BackdropTemplate")
 bubble:SetPoint("CENTER", mainFrame, "CENTER", 0, 0)
-bubble:SetBackdrop({
-    bgFile   = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Buttons\\WHITE8X8",
-    edgeSize = 2,
-    insets   = { left = 0, right = 0, top = 0, bottom = 0 },
-})
-bubble:SetBackdropColor(unpack(STYLE.bg))
-bubble:SetBackdropBorderColor(unpack(STYLE.border))
+-- glass, same as the config window
+ns.Glass(bubble, 0.84, "round", true)
 bubble:EnableMouse(true)
 bubble:SetHyperlinksEnabled(true)
 
@@ -122,14 +117,7 @@ bodyText:SetPoint("TOPLEFT", titleText, "BOTTOMLEFT", 0, -10)
 
 -- Options panel (RIGHT of bubble, above action buttons, for gossip/quest options)
 local optionsPanel = CreateFrame("Frame", nil, mainFrame, "BackdropTemplate")
-optionsPanel:SetBackdrop({
-    bgFile   = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Buttons\\WHITE8X8",
-    edgeSize = 2,
-    insets   = { left = 0, right = 0, top = 0, bottom = 0 },
-})
-optionsPanel:SetBackdropColor(unpack(STYLE.bg))
-optionsPanel:SetBackdropBorderColor(unpack(STYLE.border))
+ns.Glass(optionsPanel, 0.84, "round", true)
 optionsPanel:Hide()
 
 local optionsList = CreateFrame("Frame", nil, optionsPanel)
@@ -179,6 +167,7 @@ for i = 1, MAX_ACTION_BUTTONS do
     local btn = CreateFrame("Button", nil, buttonPanel, "UIPanelButtonTemplate")
     btn:SetSize(BUTTON_WIDTH, BUTTON_HEIGHT)
     btn:SetPoint("TOP", buttonPanel, "TOP", 0, -((i - 1) * (BUTTON_HEIGHT + BUTTON_GAP)))
+    ns.SkinButton(btn, 13)
     btn:Hide()
     actionButtons[i] = btn
 end
@@ -299,9 +288,8 @@ local function GetOptionButton()
         btn.label:SetPoint("LEFT", btn.icon, "RIGHT", 6, 0)
         btn.label:SetPoint("RIGHT", btn, "RIGHT", 0, 0)
 
-        btn.highlight = btn:CreateTexture(nil, "HIGHLIGHT")
+        btn.highlight = ns.Shape(btn, "round", "HIGHLIGHT", 1, 1, 1, 0.07)
         btn.highlight:SetAllPoints()
-        btn.highlight:SetColorTexture(1, 1, 1, 0.08)
 
         btn:SetScript("OnEnter", function(self)
             self.label:SetTextColor(unpack(STYLE.optHover))
@@ -349,7 +337,7 @@ local function GetRewardButton()
         btn.selected = btn:CreateTexture(nil, "OVERLAY")
         btn.selected:SetSize(38, 38)
         btn.selected:SetPoint("CENTER")
-        btn.selected:SetColorTexture(1, 0.82, 0, 0.4)
+        btn.selected:SetColorTexture(1, 0.55, 0, 0.45)
         btn.selected:Hide()
 
         btn:SetScript("OnEnter", function(self)
@@ -876,7 +864,7 @@ local function ApplyFonts()
 end
 ns.OnShared(ApplyFonts)
 
-ns.RegisterPanel(70, "NPC Chat", function(b)
+ns.RegisterPanel(50.2, "NPC Chat", function(b)
     b:Text("Replaces the quest and gossip windows with a text bubble.")
     b:Header("Text")
     b:Slider("Body Font Size", 10, 30, 1,
@@ -885,7 +873,7 @@ ns.RegisterPanel(70, "NPC Chat", function(b)
     b:Slider("Title Font Size", TITLE_MIN, TITLE_MAX, 1,
         function() return JarsNPCChatDB.titleFontSize or DEFAULTS.titleFontSize end,
         function(v) JarsNPCChatDB.titleFontSize = v; ApplyFonts() end)
-end)
+end, "Interface")
 
 -- merchants + trainers, NPCShop.lua
 ns.InitNPCShop()

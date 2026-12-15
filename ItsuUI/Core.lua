@@ -26,6 +26,147 @@ ns.BACKDROP = {
     edgeSize = 1,
 }
 
+-------------------------------------------------------------------------------
+-- Glass look: white shapes from gen_ui_textures.js, sliced so corners keep their size
+-------------------------------------------------------------------------------
+ns.UI_TEX = "Interface\\AddOns\\ItsuUI\\textures\\ui_"
+local SLICE = {
+    round = { 8, 8, 8, 8 },
+    roundline = { 8, 8, 8, 8 },
+    pill = { 16, 15, 16, 15 },
+    pillline = { 16, 15, 16, 15 },
+    shadow = { 24, 24, 24, 24 },
+}
+
+-- one tinted texture, stretched over whatever its anchored to
+function ns.Shape(parent, shape, layer, r, g, b, a, sub)
+    local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
+    t:SetTexture(ns.UI_TEX .. shape)
+    local m = SLICE[shape]
+    if m then t:SetTextureSliceMargins(m[1], m[2], m[3], m[4]) end
+    t:SetVertexColor(r or 1, g or 1, b or 1, a or 1)
+    return t
+end
+
+-- smoked panel: dark fill, white hairline, optional soft shadow under it.
+-- kind is "round" (default) or "pill"
+function ns.Glass(f, alpha, kind, shadow)
+    kind = kind or "round"
+    if shadow then
+        f.glassShadow = ns.Shape(f, "shadow", "BACKGROUND", 0, 0, 0, 1, -8)
+        f.glassShadow:SetPoint("TOPLEFT", -18, 14)
+        f.glassShadow:SetPoint("BOTTOMRIGHT", 18, -22)
+    end
+    f.glassFill = ns.Shape(f, kind, "BACKGROUND", 0.06, 0.06, 0.075, alpha or 0.82, -7)
+    f.glassFill:SetAllPoints()
+    f.glassLine = ns.Shape(f, kind .. "line", "BORDER", 1, 1, 1, 0.10)
+    f.glassLine:SetAllPoints()
+    return f
+end
+
+-- round icon: circle mask on a texture that already has its art
+function ns.RoundIcon(tex)
+    local mask = tex:GetParent():CreateMaskTexture()
+    mask:SetTexture(ns.UI_TEX .. "circle", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(tex)
+    tex:AddMaskTexture(mask)
+    return mask
+end
+
+-- rounded button like the config window's. fill alpha moves on hover / press
+function ns.Button(parent, text, width, height, onClick, size)
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(width, height)
+    btn.fill = ns.Shape(btn, "round", "BACKGROUND", 1, 1, 1, 0.06)
+    btn.fill:SetAllPoints()
+    btn.line = ns.Shape(btn, "roundline", "BORDER", 1, 1, 1, 0.12)
+    btn.line:SetAllPoints()
+    btn.label = btn:CreateFontString(nil, "OVERLAY")
+    btn.label:SetFont(ns.GetFont(), size or 13, "")
+    btn.label:SetTextColor(1, 0.70, 0.36)
+    btn.label:SetPoint("CENTER")
+    btn.label:SetText(text)
+    btn:SetScript("OnEnter", function(s) s.fill:SetVertexColor(1, 1, 1, 0.11) end)
+    btn:SetScript("OnLeave", function(s) s.fill:SetVertexColor(1, 1, 1, 0.06) end)
+    btn:SetScript("OnMouseDown", function(s) s.fill:SetVertexColor(1, 1, 1, 0.03) end)
+    btn:SetScript("OnMouseUp", function(s) s.fill:SetVertexColor(1, 1, 1, 0.11) end)
+    if onClick then btn:SetScript("OnClick", onClick) end
+    return btn
+end
+
+-- font objects per size, a template button swaps these on hover so SetFont alone wont stick
+local btnFonts = {}
+local function ButtonFont(size)
+    local f = btnFonts[size]
+    if not f then
+        -- first one in, follow the font setting from here on
+        if not next(btnFonts) then
+            ns.OnShared(function()
+                for s, font in pairs(btnFonts) do font:SetFont(ns.GetFont(), s, "") end
+            end)
+        end
+        f = CreateFont("ItsuUIButtonFont" .. size)
+        f:SetTextColor(1, 0.70, 0.36)
+        btnFonts[size] = f
+    end
+    f:SetFont(ns.GetFont(), size, "")
+    return f
+end
+
+-- a blizzard UIPanelButtonTemplate button dressed like ns.Button. keeps its name + scripts
+function ns.SkinButton(b, size)
+    for _, k in ipairs({ "Left", "Middle", "Right" }) do
+        if b[k] then b[k]:SetAlpha(0) end
+    end
+    -- some of these can be nil, so no ipairs
+    for _, get in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture", "GetDisabledTexture" }) do
+        local t = b[get](b)
+        if t then t:SetAlpha(0) end
+    end
+    b.fill = ns.Shape(b, "round", "BACKGROUND", 1, 1, 1, 0.06, -6)
+    b.fill:SetAllPoints()
+    b.line = ns.Shape(b, "roundline", "BORDER", 1, 1, 1, 0.12)
+    b.line:SetAllPoints()
+    local font = ButtonFont(size or 13)
+    b:SetNormalFontObject(font)
+    b:SetHighlightFontObject(font)
+    b:HookScript("OnEnter", function(s) s.fill:SetVertexColor(1, 1, 1, 0.11) end)
+    b:HookScript("OnLeave", function(s) s.fill:SetVertexColor(1, 1, 1, 0.06) end)
+    return b
+end
+
+-- round x, goes red on hover
+function ns.CloseButton(parent, onClick, size)
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(size or 30, size or 30)
+    local bg = ns.Shape(btn, "circle", "BACKGROUND", 1, 1, 1, 0.05)
+    bg:SetAllPoints()
+    local ring = ns.Shape(btn, "ring", "BORDER", 1, 1, 1, 0.12)
+    ring:SetAllPoints()
+    local x = btn:CreateFontString(nil, "OVERLAY")
+    x:SetFont(ns.GetFont(), 14, "")
+    x:SetTextColor(0.78, 0.78, 0.80)
+    x:SetPoint("CENTER", 0, 1)
+    x:SetText("x")
+    btn:SetScript("OnEnter", function()
+        x:SetTextColor(1, 0.45, 0.45)
+        bg:SetVertexColor(1, 0.3, 0.3, 0.14)
+    end)
+    btn:SetScript("OnLeave", function()
+        x:SetTextColor(0.78, 0.78, 0.80)
+        bg:SetVertexColor(1, 1, 1, 0.05)
+    end)
+    btn:SetScript("OnClick", onClick)
+    return btn
+end
+
+-- swap a BackdropTemplate frame's flat look for glass. keeps old callers working
+function ns.GlassBackdrop(f, alpha, shadow)
+    if f.SetBackdrop then f:SetBackdrop(nil) end
+    if not f.glassFill then ns.Glass(f, alpha or 0.84, "round", shadow) end
+    return f
+end
+
 ns.DEFAULT_FONT = "Fonts\\FRIZQT__.TTF"
 -- font setting that means leave the game's fonts alone
 ns.FONT_DEFAULT = "Blizzard Default"
@@ -101,6 +242,58 @@ function ns.ApplyShared()
     for _, fn in ipairs(sharedCallbacks) do fn() end
 end
 
+-- drag tab over a frame while Unlock Frames is on. up in DIALOG so nothing on top eats
+-- the mouse, and the frame's own OnDragStop does the saving
+local dragTabs = {}
+-- when: optional, tab only shows while it returns true
+function ns.AddDragTab(frame, label, when)
+    local tab = CreateFrame("Frame", nil, frame)
+    tab:SetFrameStrata("DIALOG")
+    tab:SetClampedToScreen(true)
+    tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, 3)
+    -- amber chip, same as a picked toggle in the config window
+    local fill = ns.Shape(tab, "round", "BACKGROUND", 0.85, 0.48, 0.08, 0.95)
+    fill:SetAllPoints()
+    local line = ns.Shape(tab, "roundline", "BORDER", 0, 0, 0, 0.5)
+    line:SetAllPoints()
+    tab.text = tab:CreateFontString(nil, "OVERLAY")
+    tab.text:SetPoint("CENTER")
+    tab.label = label
+    tab.when = when
+    tab:EnableMouse(true)
+    tab:RegisterForDrag("LeftButton")
+    tab:SetScript("OnDragStart", function()
+        if InCombatLockdown() then return end
+        frame:StartMoving()
+    end)
+    tab:SetScript("OnDragStop", function()
+        local stop = frame:GetScript("OnDragStop")
+        if stop then stop(frame) else frame:StopMovingOrSizing() end
+    end)
+    tab:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Drag to move " .. label)
+        GameTooltip:Show()
+    end)
+    tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    dragTabs[#dragTabs + 1] = tab
+    ns.SyncDragTabs()
+    return tab
+end
+
+function ns.SyncDragTabs()
+    local unlocked = ns.db.general.unlocked
+    for _, tab in ipairs(dragTabs) do
+        -- tab.text:SetFont(ns.GetFont(), 11, "OUTLINE")
+        tab.text:SetFont(ns.GetFont(), 11, "")
+        tab.text:SetTextColor(0.10, 0.07, 0.02)
+        tab.text:SetText("+ " .. tab.label)
+        tab:SetSize(tab.text:GetStringWidth() + 24, 20)
+        tab:SetShown(unlocked and (not tab.when or tab.when()))
+    end
+end
+ns.OnShared(ns.SyncDragTabs)
+
 -------------------------------------------------------------------------------
 -- Combat queue, anything touching secure frames goes thru here
 -------------------------------------------------------------------------------
@@ -170,7 +363,7 @@ ns.OLD_ADDONS = {
     fonts      = "JarsFontChanger",
     controller = "JarStick",
 }
-local OLD_NO_MODULE = { "JarsAddonConfig", "JarsTextures" }
+local OLD_NO_MODULE = { "JarsAddonConfig", "JarsTextures", "JarsErrorTrap" }
 
 function ns.RegisterModule(key, label, fn)
     ns.moduleList[#ns.moduleList + 1] = { key = key, label = label, fn = fn }
@@ -256,7 +449,7 @@ local function InitDB()
     db.modules = db.modules or {}
     -- keyboard bars by default, the controller is the other half of that switch
     if db.modules.controller == nil then db.modules.controller = false end
-    for _, key in ipairs({ "unitFrames", "bars", "cast", "bags", "npc", "rc", "grid", "xp", "gameMenu", "stance", "controller" }) do
+    for _, key in ipairs({ "unitFrames", "bars", "cast", "bags", "npc", "rc", "grid", "xp", "gameMenu", "stance", "controller", "quests" }) do
         db[key] = db[key] or {}
     end
     JarForeverCharDB.bars = JarForeverCharDB.bars or {}

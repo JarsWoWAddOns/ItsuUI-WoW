@@ -344,6 +344,11 @@ local function Cell(i)
     c.box:SetPoint("TOP", 0, -2)
     c.icon = c.box:CreateTexture(nil, "ARTWORK")
     c.icon:SetAllPoints()
+    -- round like the select tiles
+    jf.RoundIcon(c.icon)
+    local ring = jf.Shape(c.box, "ring", "ARTWORK", 0, 0, 0, 0.7, 2)
+    ring:SetPoint("TOPLEFT", -2, 2)
+    ring:SetPoint("BOTTOMRIGHT", 2, -2)
     c.x = Text(c.box, "GameFontNormalHuge", 0.8, 0.2, 0.2)
     c.x:SetPoint("CENTER")
     c.x:SetText("X")
@@ -366,9 +371,11 @@ local function Row(pool, i, height, gap)
     local r = CreateFrame("Button", nil, body, "BackdropTemplate")
     r:SetSize(BODY_W, height)
     r:SetPoint("TOPLEFT", 0, -(i - 1) * (height + gap))
-    r:SetBackdrop(BACKDROP)
-    r:SetBackdropColor(1, 1, 1, 0.03)
-    r:SetBackdropBorderColor(unpack(PALETTE.border))
+    -- same card look as the config window
+    local fill = jf.Shape(r, "round", "BACKGROUND", 1, 1, 1, 0.035)
+    fill:SetAllPoints()
+    local line = jf.Shape(r, "roundline", "BORDER", 1, 1, 1, 0.06)
+    line:SetAllPoints()
     pool[i] = r
     return r
 end
@@ -462,6 +469,38 @@ local function SetLook(tex, look)
     if look.atlas then tex:SetAtlas(look.atlas) else tex:SetTexture(look.tex) end
 end
 
+-- tooltip for the node under the cursor, bottom right like the bag one
+local function TalentTip(n)
+    if not n then
+        if GameTooltip:IsOwned(main) then GameTooltip:Hide() end
+        return
+    end
+    local info, tip = n.info, GameTooltip
+    GameTooltip_SetDefaultAnchor(tip, main)
+    GameTooltip_SetTitle(tip, n.name)
+    if info.maxRanks > 1 then
+        GameTooltip_AddHighlightLine(tip, "Rank " .. info.ranksPurchased .. "/" .. info.maxRanks)
+    end
+    local cur, nxt, up = info.activeEntry, info.nextEntry, info.ranksIncreased or 0
+    if info.type == N_SELECTION and info.ranksPurchased == 0 then
+        -- nothing picked yet, show both sides
+        for _, eid in ipairs(info.entryIDs) do
+            GameTooltip_AddBlankLineToTooltip(tip)
+            GameTooltip_AddHighlightLine(tip, (EntryLook(tal.configID, eid)))
+            tip:AppendInfo("GetTraitEntry", eid, 1)
+        end
+    elseif cur then
+        GameTooltip_AddBlankLineToTooltip(tip)
+        tip:AppendInfo("GetTraitEntry", cur.entryID, cur.rank + up)
+        if nxt and info.ranksPurchased > 0 then
+            GameTooltip_AddBlankLineToTooltip(tip)
+            GameTooltip_AddHighlightLine(tip, TALENT_BUTTON_TOOLTIP_NEXT_RANK)
+            tip:AppendInfo("GetTraitEntry", nxt.entryID, nxt.rank + up)
+        end
+    end
+    tip:Show()
+end
+
 local function PaintChoices()
     local list = tal.choices
     local cur, key = Cur()
@@ -523,6 +562,7 @@ local function PaintChoices()
     ns.Highlight(hlFrame)
     local n, p = list[cur], PendingCount()
     local pend = p > 0 and ("|cffff8c00" .. p .. " pending, " .. Glyph("PAD4") .. " applies|r") or ""
+    TalentTip(n)
     if n then
         ShowFoot(n.icon, n.name, (n.tree == "Hero" and "Hero spec" or "Choice node") .. ", " .. Glyph("PADDLEFT") .. Glyph("PADDRIGHT") .. " swaps", pend)
     else
@@ -566,6 +606,8 @@ local function PaintTree(key)
     header.right:SetText("Points left " .. tostring(PointsLeft(tree)))
     header:Show()
     local byID, s = {}, tree.size
+    -- nothing to spend, only whats already learned stays lit
+    local broke = PointsLeft(tree) == 0
 
     -- keep the cursor node in view, the tree is taller than the window now
     local at = tree.nodes[cur]
@@ -593,7 +635,9 @@ local function PaintTree(key)
         b:SetPoint("TOPLEFT", treeContent, "TOPLEFT", n.x, -n.y)
         SetLook(b.icon, n.icon)
         local info = n.info
-        local learned, avail = info.ranksPurchased > 0, info.isAvailable or info.canPurchaseRank
+        -- local learned, avail = info.ranksPurchased > 0, info.isAvailable or info.canPurchaseRank
+        local learned = info.ranksPurchased > 0
+        local avail = not broke and (info.isAvailable or info.canPurchaseRank)
         local split = info.type == N_SELECTION and not learned and n.icon2
         b.icon:SetTexCoord(0, split and 0.5 or 1, 0, 1)
         b.icon2:SetShown(info.type == N_SELECTION and n.icon2 ~= nil)
@@ -625,11 +669,12 @@ local function PaintTree(key)
     local n = tree.nodes[cur]
     local info = n.info
     local status = info.ranksPurchased > 0 and (info.type == N_SELECTION and "Learned, X swaps the pick" or "Learned")
-        or (info.isAvailable or info.canPurchaseRank) and "Available" or "Locked"
+        or broke and "No points left" or (info.isAvailable or info.canPurchaseRank) and "Available" or "Locked"
     local kind = info.type == N_SELECTION and "Choice" or (n.spellID and C_Spell.IsSpellPassive(n.spellID)) and "Passive" or "Active"
     if info.maxRanks > 1 then kind = kind .. ", rank " .. info.ranksPurchased .. "/" .. info.maxRanks end
     local p = PendingCount()
     ShowFoot(n.icon, n.name, kind .. ". " .. status, p > 0 and ("|cffff8c00" .. p .. " pending|r") or "")
+    TalentTip(n)
 end
 
 local function PaintTabs()
@@ -644,9 +689,12 @@ local function PaintTabs()
     for i = 1, math.max(n, #tabFrames) do
         local t = tabFrames[i]
         if not t and i <= n then
-            t = CreateFrame("Button", nil, main, "BackdropTemplate")
+            t = CreateFrame("Button", nil, main)
             t:SetHeight(28)
-            t:SetBackdrop(BACKDROP)
+            t.fill = jf.Shape(t, "round", "BACKGROUND")
+            t.fill:SetAllPoints()
+            t.line = jf.Shape(t, "roundline", "BORDER")
+            t.line:SetAllPoints()
             t.text = Text(t, "GameFontHighlight")
             t.text:SetPoint("CENTER")
             t:SetScript("OnClick", function(self)
@@ -663,9 +711,10 @@ local function PaintTabs()
                 t:SetPoint("TOPLEFT", main, "TOPLEFT", 15 + 30 + (i - 1) * (w + 4), -44)
                 t.text:SetText(names[i])
                 local on = i == state.tab[state.sec]
-                t:SetBackdropColor(on and 0.35 or PALETTE.tab[1], on and 0.19 or PALETTE.tab[2], on and 0.02 or PALETTE.tab[3], 1)
-                t:SetBackdropBorderColor(on and PALETTE.accent[1] or PALETTE.border[1], on and PALETTE.accent[2] or PALETTE.border[2], on and PALETTE.accent[3] or PALETTE.border[3], 1)
-                t.text:SetTextColor(unpack(on and PALETTE.text or PALETTE.textDim))
+                -- picked tab glows amber like the select tiles
+                t.fill:SetVertexColor(1, on and 0.55 or 1, on and 0 or 1, on and 0.16 or 0.04)
+                t.line:SetVertexColor(1, on and 0.67 or 1, on and 0.31 or 1, on and 0.85 or 0.06)
+                if on then t.text:SetTextColor(1, 0.82, 0.63) else t.text:SetTextColor(unpack(PALETTE.textDim)) end
             end
         end
     end
@@ -796,7 +845,7 @@ local function PlaceKey(key)
     else
         local i = ns.KEY_INDEX[key]
         if not i or i > ns.NUM_SLOTS then return end
-        Drop(ns.buttons[i])
+        Drop(ns.SlotButton(i))
         return
     end
     if place then
@@ -825,6 +874,25 @@ local function Apply()
     else
         Err("Couldn't apply talents right now")
     end
+end
+
+-- Y asks first, X on the popup commits
+StaticPopupDialogs.ITSUUI_APPLY_TALENTS = {
+    text = "Apply %s talent change(s)?",
+    button1 = APPLY,
+    button2 = CANCEL,
+    OnAccept = function() Apply() end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+local function AskApply()
+    if not (tal.configID and C_Traits.ConfigHasStagedChanges(tal.configID)) then
+        Err("No changes to apply")
+        return
+    end
+    StaticPopup_Show("ITSUUI_APPLY_TALENTS", tostring(PendingCount()))
 end
 
 local function Revert()
@@ -875,7 +943,7 @@ local function TreeKey(key)
         if not ok then Err("Something else depends on that one") end
         Retalent()
     elseif key == "PAD4" then
-        Apply()
+        AskApply()
     end
 end
 
@@ -894,7 +962,7 @@ local function ChoiceKey(key)
             Retalent()
         end
     elseif key == "PAD4" then
-        Apply()
+        AskApply()
     elseif key == "PAD1" then
         Revert()
     end
@@ -967,10 +1035,12 @@ local function Paint()
     HideBody()
     PaintTabs()
     if state.sec == "spells" then
+        TalentTip(nil)
         PaintSpells()
     else
         local tab = CurTab()
         if tab == "Loadouts" then
+            TalentTip(nil)
             PaintLoadouts()
         elseif tab == "Choices" then
             PaintChoices()
@@ -1065,35 +1135,29 @@ local function Build()
     book:Hide()
     table.insert(UISpecialFrames, "JarStickBook")
 
-    main = CreateFrame("Frame", nil, book, "BackdropTemplate")
+    main = CreateFrame("Frame", nil, book)
     main:SetAllPoints()
-    main:SetBackdrop(BACKDROP)
-    main:SetBackdropColor(unpack(PALETTE.bg))
-    main:SetBackdropBorderColor(unpack(PALETTE.border))
+    jf.Glass(main, 0.84, "round", true)
     main:EnableMouse(true)
 
+    -- title strip is just a hairline now, no grey bar + orange rule
     local titleBar = main:CreateTexture(nil, "ARTWORK")
     titleBar:SetPoint("TOPLEFT", 1, -1)
     titleBar:SetPoint("TOPRIGHT", -1, -1)
     titleBar:SetHeight(34)
-    titleBar:SetColorTexture(unpack(PALETTE.header))
+    titleBar:SetColorTexture(0, 0, 0, 0)
     local accent = main:CreateTexture(nil, "ARTWORK")
-    accent:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT")
-    accent:SetPoint("TOPRIGHT", titleBar, "BOTTOMRIGHT")
-    accent:SetHeight(2)
-    accent:SetColorTexture(unpack(PALETTE.accent))
+    accent:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 8, 0)
+    accent:SetPoint("TOPRIGHT", titleBar, "BOTTOMRIGHT", -8, 0)
+    accent:SetHeight(1)
+    accent:SetColorTexture(1, 1, 1, 0.06)
     local title = Text(main, "GameFontNormalHuge", unpack(PALETTE.text))
     title:SetPoint("LEFT", titleBar, "LEFT", 14, 0)
     title:SetText("Itsu:UI")
     main.sect = Text(main, "GameFontHighlightLarge")
     main.sect:SetPoint("RIGHT", titleBar, "RIGHT", -44, 0)
-    local close = CreateFrame("Button", nil, main)
-    close:SetSize(26, 26)
-    close:SetPoint("TOPRIGHT", -5, -5)
-    close.text = Text(close, "GameFontNormalHuge", unpack(PALETTE.textDim))
-    close.text:SetPoint("CENTER", 0, 1)
-    close.text:SetText("\195\151")
-    close:SetScript("OnClick", function() book:Hide() end)
+    local close = jf.CloseButton(main, function() book:Hide() end, 24)
+    close:SetPoint("TOPRIGHT", -6, -6)
 
     main.l1 = Text(main, "GameFontHighlight")
     main.l1:SetPoint("TOPLEFT", 16, -50)
@@ -1129,12 +1193,12 @@ local function Build()
     treeClip.down:SetText("more below")
     treeClip:Hide()
 
-    foot = CreateFrame("Frame", nil, main, "BackdropTemplate")
-    foot:SetPoint("BOTTOMLEFT", 1, 1)
-    foot:SetPoint("BOTTOMRIGHT", -1, 1)
-    foot:SetHeight(68)
-    foot:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
-    foot:SetBackdropColor(0, 0, 0, 0.35)
+    foot = CreateFrame("Frame", nil, main)
+    foot:SetPoint("BOTTOMLEFT", 8, 8)
+    foot:SetPoint("BOTTOMRIGHT", -8, 8)
+    foot:SetHeight(64)
+    local footBg = jf.Shape(foot, "round", "BACKGROUND", 0, 0, 0, 0.30)
+    footBg:SetAllPoints()
     foot.icon = foot:CreateTexture(nil, "ARTWORK")
     foot.icon:SetSize(40, 40)
     foot.icon:SetPoint("LEFT", 14, 0)
@@ -1150,12 +1214,11 @@ local function Build()
     foot.sub:SetJustifyH("LEFT")
     foot.sub:SetMaxLines(2)
 
-    banner = CreateFrame("Frame", nil, book, "BackdropTemplate")
+    banner = CreateFrame("Frame", nil, book)
     banner:SetSize(540, 80)
     banner:SetPoint("TOP", 0, 10)
-    banner:SetBackdrop(BACKDROP)
-    banner:SetBackdropColor(unpack(PALETTE.bg))
-    banner:SetBackdropBorderColor(unpack(PALETTE.accent))
+    jf.Glass(banner, 0.92, "round", true)
+    banner.glassLine:SetVertexColor(1, 0.67, 0.31, 0.85)
     banner.icon = banner:CreateTexture(nil, "ARTWORK")
     banner.icon:SetSize(48, 48)
     banner.icon:SetPoint("LEFT", 16, 0)
@@ -1184,6 +1247,7 @@ local function Build()
             Err("Unapplied talent changes dropped")
         end
         ns.Highlight(nil)
+        TalentTip(nil)
     end)
 end
 

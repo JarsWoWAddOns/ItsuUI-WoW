@@ -25,17 +25,23 @@ local WATCH = {
     { name = "QuestFrame" },
     { name = "LootFrame" },
     { name = "MerchantFrame" },
-    { name = "JarsBagsFrame", nocombat = true, bags = true }, -- made at login, attached late
-    { name = "StaticPopup1", nocombat = true, popup = true },
-    { name = "StaticPopup2", nocombat = true, popup = true },
-    { name = "StaticPopup3", nocombat = true, popup = true },
-    { name = "StaticPopup4", nocombat = true, popup = true },
+    -- { name = "JarsBagsFrame", nocombat = true, bags = true }, -- made at login, attached late
+    -- host on these too: a secure child locked them in combat (StaticPopup1:SetSize and
+    -- JarsBagsFrame:Hide blocked in Jar's error log 2026-12-13). theyre nocombat anyway
+    { name = "JarsBagsFrame", nocombat = true, bags = true, host = true }, -- made at login, attached late
+    { name = "StaticPopup1", nocombat = true, popup = true, host = true },
+    { name = "StaticPopup2", nocombat = true, popup = true, host = true },
+    { name = "StaticPopup3", nocombat = true, popup = true, host = true },
+    { name = "StaticPopup4", nocombat = true, popup = true, host = true },
     -- Menus.lua. the game menu's X and B go straight to its secure click proxies, after the
     -- popups so a logout popup on top still wins
     { name = "JarStickSelMenu", nocombat = true, host = true },
     { name = "GameMenuFrame", nocombat = true, host = true, b1 = "JarStickMenuClick", close = "JarStickMenuBack" },
     { name = "TaxiFrame", nocombat = true, host = true },
     { name = "FlightMapFrame", nocombat = true, host = true }, -- load on demand, attached once it loads
+    { name = "WorldMapFrame", nocombat = true, host = true }, -- quest pins, Menus.lua
+    -- Itsu:UI config, made on first open. book = it gets the shoulders too (L1 / R1 pages)
+    { name = "JarForeverConfig", nocombat = true, host = true, book = true },
 }
 
 local function BookShown()
@@ -406,6 +412,8 @@ end
 local BAG_LIST = { 0, 1, 2, 3, 4, 5 }
 if Enum.BagIndex and Enum.BagIndex.Keyring then BAG_LIST[#BAG_LIST + 1] = Enum.BagIndex.Keyring end
 local bagPick -- picked button name
+local bagSpot -- where the pick sat in reading order, for when it goes away
+local bagTip -- button the pad tooltip is showing
 
 local function Bags()
     local f = _G.JarsBagsFrame
@@ -423,13 +431,22 @@ local function BagButtons()
     return list
 end
 
-local function BagTopLeft(list)
+-- reading order, top row first
+local function BagSorted(list)
     table.sort(list, function(a, b)
         local at, bt = a:GetTop() or 0, b:GetTop() or 0
         if math.abs(at - bt) > 2 then return at > bt end
         return (a:GetLeft() or 0) < (b:GetLeft() or 0)
     end)
-    return list[1]
+    return list
+end
+
+-- pick went away (sold, used up, equipped): land on the one just before it
+local function BagFallback(list)
+    BagSorted(list)
+    local b = list[math.max(1, math.min((bagSpot or 1) - 1, #list))]
+    bagPick = b and b:GetName()
+    return b
 end
 
 -- nearest button that way, sideways drift costs double. same rule as the talent trees
@@ -437,8 +454,9 @@ local function BagMove(key)
     local list = BagButtons()
     local cur = bagPick and _G[bagPick]
     if not (cur and cur:IsVisible()) then
-        cur = BagTopLeft(list)
-        bagPick = cur and cur:GetName()
+        -- cur = BagTopLeft(list)
+        -- bagPick = cur and cur:GetName()
+        BagFallback(list)
         return
     end
     local cx, cy = cur:GetCenter()
@@ -477,15 +495,42 @@ local function SetBagButton(name)
     ui:SetAttribute("state-poke", (tonumber(ui:GetAttribute("state-poke")) or 0) + 1)
 end
 
+-- the picked item's tooltip sits in the default bottom right spot, like a target's does
+local function BagPadTip(b)
+    if not b then
+        if bagTip and GameTooltip:IsOwned(bagTip) then GameTooltip:Hide() end
+        bagTip = nil
+        return
+    end
+    local bag, slot = b:GetParent():GetID(), b:GetID()
+    local link = C_Container.GetContainerItemLink(bag, slot)
+    if b == bagTip and b.padLink == link and GameTooltip:IsOwned(b) then return end
+    bagTip, b.padLink = b, link
+    GameTooltip_SetDefaultAnchor(GameTooltip, b)
+    GameTooltip:SetBagItem(bag, slot)
+    if GameTooltip_ShowCompareItem and (IsModifiedClick("COMPAREITEMS") or GetCVarBool("alwaysCompareItems")) then
+        GameTooltip_ShowCompareItem(GameTooltip)
+    end
+    GameTooltip:Show()
+end
+
 local function BagHighlight()
+    local list = BagButtons()
     local b = bagPick and _G[bagPick]
     if not (b and b:IsVisible()) then
-        b = BagTopLeft(BagButtons())
-        bagPick = b and b:GetName()
+        -- b = BagTopLeft(BagButtons())
+        -- bagPick = b and b:GetName()
+        b = BagFallback(list)
+    else
+        BagSorted(list)
+    end
+    for i, x in ipairs(list) do
+        if x == b then bagSpot = i end
     end
     if b then BagScrollTo(b) end
     Highlight(b)
     SetBagButton(bagPick)
+    BagPadTip(b)
 end
 
 StaticPopupDialogs.JARSTICK_DELETE_ITEM = {
@@ -647,12 +692,16 @@ local function UpdateLegend()
         legend:Hide()
         return
     end
-    legend.text:SetText(table.concat(entries, "      "))
-    legend:SetWidth(legend.text:GetStringWidth() + 36)
+    -- legend.text:SetText(table.concat(entries, "      "))
+    -- a faint bar between entries
+    legend.text:SetText(table.concat(entries, "     |cff55555e||r     "))
+    legend:SetWidth(legend.text:GetStringWidth() + 44)
     -- npc chat: sit right under its text bubble, otherwise bottom center
     legend:ClearAllPoints()
     local bubble = _G.JarsNPCChatBubble
     local nav = not VisiblePopup() and MenuNav()
+    -- over the config window when that one runs into the bottom of the screen
+    legend:SetFrameStrata(nav and nav.Anchor and nav.Anchor() == _G.JarForeverConfig and "FULLSCREEN" or "HIGH")
     if nav and nav.Anchor then
         legend:SetPoint("TOP", nav.Anchor(), "BOTTOM", 0, -10)
     elseif nav then
@@ -693,7 +742,10 @@ local function RefreshUI()
         Highlight(nil)
     end
     -- X only goes to a bag item while the bags are what the pad drives
-    if not bagActive then SetBagButton(nil) end
+    if not bagActive then
+        SetBagButton(nil)
+        BagPadTip(nil)
+    end
     UpdateLegend()
 end
 
@@ -723,40 +775,61 @@ local function UpdateReticle()
     if ns.debug then
         ns.Log("softinteract " .. (UnitExists("softinteract") and "unit" or (softObject and "object" or "none")))
     end
+    -- for _, t in ipairs(reticle.parts) do
+    --     t:SetShown(ns.db.reticle)
+    --     if has then
+    --         t:SetColorTexture(0.3, 1, 0.3, 0.9)
+    --     else
+    --         t:SetColorTexture(1, 1, 1, 0.5)
+    --     end
+    -- end
     for _, t in ipairs(reticle.parts) do
         t:SetShown(ns.db.reticle)
         if has then
-            t:SetColorTexture(0.3, 1, 0.3, 0.9)
+            t:SetVertexColor(0.47, 1, 0.55, 0.9)
         else
-            t:SetColorTexture(1, 1, 1, 0.5)
+            t:SetVertexColor(1, 1, 1, 0.45)
         end
     end
+    reticle.halo:SetShown(ns.db.reticle and has)
+    reticle.pill:ClearAllPoints()
+    reticle.pill:SetPoint("TOP", reticle, "BOTTOM", 0, -(ns.db.promptGap or 30))
     if has then
-        reticle.label:SetFormattedText("%s %s", Glyph("PAD3"), UnitName("softinteract") or "Interact")
+        reticle.label:SetFormattedText("%s  %s", Glyph("PAD3"), UnitName("softinteract") or "Interact")
+        reticle.pill:SetWidth(reticle.label:GetStringWidth() + 32)
+        reticle.pill:Show()
     else
         reticle.label:SetText("")
+        reticle.pill:Hide()
     end
 end
 
+-- thin ring and a dot. the prompt under it is a glass pill
 local function CreateReticle()
     local f = CreateFrame("Frame", "JarStickReticle", UIParent)
     f:SetSize(32, 32)
     f:SetPoint("CENTER")
     f:SetFrameStrata("LOW")
-    f.parts = {}
-    local function bar(w, h, x, y)
-        local t = f:CreateTexture(nil, "OVERLAY")
-        t:SetSize(w, h)
-        t:SetPoint("CENTER", x, y)
-        f.parts[#f.parts + 1] = t
-    end
-    bar(3, 10, 0, 11)
-    bar(3, 10, 0, -11)
-    bar(10, 3, 11, 0)
-    bar(10, 3, -11, 0)
-    bar(3, 3, 0, 0)
-    f.label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    f.label:SetPoint("TOP", f, "BOTTOM", 0, -8)
+    local ring = jf.Shape(f, "ring", "OVERLAY")
+    ring:SetSize(26, 26)
+    ring:SetPoint("CENTER")
+    local dot = jf.Shape(f, "circle", "OVERLAY")
+    dot:SetSize(5, 5)
+    dot:SetPoint("CENTER")
+    f.parts = { ring, dot }
+    f.halo = jf.Shape(f, "circle", "ARTWORK", 0.35, 1, 0.47, 0.18)
+    f.halo:SetSize(40, 40)
+    f.halo:SetPoint("CENTER")
+    f.pill = CreateFrame("Frame", nil, f)
+    f.pill:SetSize(120, 38)
+    -- f.pill:SetPoint("TOP", f, "BOTTOM", 0, -12)
+    f.pill:SetPoint("TOP", f, "BOTTOM", 0, -30) -- UpdateReticle moves it to the saved gap
+    jf.Glass(f.pill, 0.72, "pill")
+    f.pill:Hide()
+    f.label = f.pill:CreateFontString(nil, "OVERLAY")
+    f.label:SetFont(jf.GetFont(), 17, "")
+    f.label:SetTextColor(0.96, 0.96, 0.97)
+    f.label:SetPoint("CENTER", 0, 0)
     return f
 end
 
@@ -947,10 +1020,19 @@ local function AttachProbe(w)
 end
 
 -- windows that only exist after login (Jars Bags builds its frame then)
+local bagsHooked
 local function AttachLateProbes()
     ns.RunWhenSafe("lateprobes", function()
         for _, w in ipairs(WATCH) do AttachProbe(w) end
     end)
+    -- the bags relayout after a sell / equip, move the cursor along with it
+    local f = _G.JarsBagsFrame
+    if f and f.RefreshBags and not bagsHooked then
+        bagsHooked = true
+        hooksecurefunc(f, "RefreshBags", function()
+            if ui and Bags() and ui:GetAttribute("uiopen") == 1 then RefreshUI() end
+        end)
+    end
 end
 
 local function CreateHandler()
@@ -1071,15 +1153,12 @@ local function Init()
     end)
 
     -- the pad cursor: pulsing gold frame with the X glyph on its corner
-    hl = CreateFrame("Frame", "JarStickCursor", UIParent, "BackdropTemplate")
-    hl:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 16,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    hl:SetBackdropColor(1, 0.85, 0.2, 0.18)
-    hl:SetBackdropBorderColor(1, 0.85, 0.2)
+    -- rounded amber now, same as the picked tile in the select menu
+    hl = CreateFrame("Frame", "JarStickCursor", UIParent)
+    local hlFill = jf.Shape(hl, "round", "BACKGROUND", 1, 0.55, 0, 0.16)
+    hlFill:SetAllPoints()
+    local hlLine = jf.Shape(hl, "roundline", "BORDER", 1, 0.67, 0.31, 0.9)
+    hlLine:SetAllPoints()
     hl:EnableMouse(false)
     hl.tag = hl:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     hl.tag:SetPoint("RIGHT", hl, "LEFT", -4, 0)
@@ -1093,18 +1172,16 @@ local function Init()
     hl:SetScript("OnHide", function() pulse:Stop() end)
     hl:Hide()
 
-    legend = CreateFrame("Frame", "JarStickLegend", UIParent, "BackdropTemplate")
-    legend:SetSize(200, 34)
+    -- glass pill instead of the amber box
+    legend = CreateFrame("Frame", "JarStickLegend", UIParent)
+    legend:SetSize(200, 44)
     legend:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 150)
     legend:SetFrameStrata("HIGH")
-    legend:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 1,
-    })
-    legend:SetBackdropColor(0.08, 0.08, 0.1, 0.85)
-    legend:SetBackdropBorderColor(1, 0.55, 0, 1)
-    legend.text = legend:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    legend:SetClampedToScreen(true)
+    jf.Glass(legend, 0.72, "pill")
+    legend.text = legend:CreateFontString(nil, "OVERLAY")
+    legend.text:SetFont(jf.GetFont(), 15, "")
+    legend.text:SetTextColor(0.89, 0.89, 0.91)
     legend.text:SetPoint("CENTER")
     legend:Hide()
 

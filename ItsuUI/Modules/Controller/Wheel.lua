@@ -23,24 +23,26 @@ local CIRCLE = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
 -- spellbook and talents are blizzards own here, L2 + R2 + A / Y open the jarstick book
 local ITEMS = {
     { name = "Character", fn = function() ToggleCharacter("PaperDollFrame") end, icon = "Interface\\Icons\\INV_Chest_Cloth_17" },
+    { name = "Bags", fn = function() ToggleAllBags() end, icon = "Interface\\Icons\\INV_Misc_Bag_08" },
+    { name = "Map & quests", fn = function() ToggleWorldMap() end, icon = "Interface\\Icons\\INV_Misc_Map_01" },
+    { name = "Group finder", fn = function() PVEFrame_ToggleFrame() end, icon = "Interface\\Icons\\INV_Sword_04" },
     { name = "Spellbook", fn = function() PlayerSpellsUtil.ToggleSpellBookFrame() end, icon = "Interface\\Icons\\INV_Misc_Book_09" },
     { name = "Talents", fn = function() PlayerSpellsUtil.ToggleClassTalentOrSpecFrame() end, icon = "Interface\\Icons\\Ability_Marksmanship" },
     { name = "Professions", fn = function() ToggleProfessionsBook() end, icon = "Interface\\Icons\\Trade_BlackSmithing" },
-    { name = "Bags", fn = function() ToggleAllBags() end, icon = "Interface\\Icons\\INV_Misc_Bag_08" },
     { name = "Collections", fn = function() ToggleCollectionsJournal() end, icon = "Interface\\Icons\\Ability_Mount_RidingHorse" },
-    { name = "Housing", fn = function() HousingFramesUtil.ToggleHousingDashboard() end, icon = "Interface\\Icons\\INV_Misc_Rune_01" },
-    { name = "Shop", fn = function() ToggleStoreUI() end, icon = "Interface\\Icons\\INV_Misc_Coin_01" },
-    { name = "Calendar", fn = function() ToggleCalendar() end, icon = "Interface\\Icons\\INV_Misc_Note_01" },
+    { name = "Friends", fn = function() ToggleFriendsFrame() end, icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" },
+    { name = "Guild", fn = function() ToggleGuildFrame() end, icon = "Interface\\Icons\\INV_Shirt_GuildTabard_01" },
     { name = "Achievements", icon = "Interface\\Icons\\Achievement_General", fn = function()
         if (HasCompletedAnyAchievement() or IsInGuild()) and CanShowAchievementUI() then ToggleAchievementFrame() end
     end },
     { name = "Adventure guide", icon = "Interface\\Icons\\INV_Bone_Skull_04", fn = function()
         if CanShowEncounterJournal() then ToggleEncounterJournal() end
     end },
-    { name = "Map & quests", fn = function() ToggleWorldMap() end, icon = "Interface\\Icons\\INV_Misc_Map_01" },
-    { name = "Group finder", fn = function() PVEFrame_ToggleFrame() end, icon = "Interface\\Icons\\INV_Sword_04" },
-    { name = "Guild", fn = function() ToggleGuildFrame() end, icon = "Interface\\Icons\\INV_Shirt_GuildTabard_01" },
-    { name = "Friends", fn = function() ToggleFriendsFrame() end, icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" },
+    { name = "Calendar", fn = function() ToggleCalendar() end, icon = "Interface\\Icons\\INV_Misc_Note_01" },
+    { name = "Housing", fn = function() HousingFramesUtil.ToggleHousingDashboard() end, icon = "Interface\\Icons\\INV_Misc_Rune_01" },
+    { name = "Shop", fn = function() ToggleStoreUI() end, icon = "Interface\\Icons\\INV_Misc_Coin_01" },
+    -- the config window, the pad drives it (Config.lua cfgNav)
+    { name = "Itsu:UI", fn = function() jf.ToggleConfig() end, icon = "Interface\\AddOns\\ItsuUI\\textures\\icon.tga" },
 }
 
 local R_ITEM, R_LABEL = 150, 222
@@ -208,6 +210,78 @@ ns.OpenMenuItem = OpenItem
 -- so a hold that pressed a slot or a trigger doesnt count as a tap. the wheel is retired
 local TAP = 0.35
 
+-- hold select 2s with nothing else pressed: chat windows off / on.
+-- only what was up comes back, and blizzards own Show calls get undone while its off
+local CHAT_HOLD = 2
+local chatHidden, chatShown, chatHooked = false, {}, {}
+
+local function ChatParts()
+    local list = {}
+    local function Add(f) if f then list[#list + 1] = f end end
+    Add(GeneralDockManager)
+    Add(ChatFrameMenuButton)
+    Add(ChatFrameChannelButton)
+    Add(QuickJoinToastButton)
+    for i = 1, NUM_CHAT_WINDOWS do
+        Add(_G["ChatFrame" .. i])
+        Add(_G["ChatFrame" .. i .. "Tab"])
+    end
+    return list
+end
+
+local function ToggleChat()
+    chatHidden = not chatHidden
+    for _, f in ipairs(ChatParts()) do
+        if chatHidden then
+            chatShown[f] = f:IsShown()
+            if not chatHooked[f] then
+                chatHooked[f] = true
+                f:HookScript("OnShow", function(self) if chatHidden then self:Hide() end end)
+            end
+            f:Hide()
+        elseif chatShown[f] then
+            f:Show()
+        end
+    end
+    if not chatHidden then wipe(chatShown) end
+    -- the quest list goes minimized while chat is away
+    if jf.SetChatHidden then jf.SetChatHidden(chatHidden) end
+end
+ns.ToggleChat = ToggleChat
+ns.ChatHidden = function() return chatHidden end
+
+-- select + Y: what the chat windows show. talk only, loot / system / xp always come through,
+-- and whispers always show. a message filter, so your chat tabs themselves never change
+local CHAT_FILTERS = {
+    { name = "All chat" },
+    { name = "Group chat", keep = { GUILD = true, OFFICER = true, PARTY = true, PARTY_LEADER = true, RAID = true,
+        RAID_LEADER = true, RAID_WARNING = true, INSTANCE_CHAT = true, INSTANCE_CHAT_LEADER = true } },
+    { name = "Guild chat", keep = { GUILD = true, OFFICER = true } },
+    { name = "Tells only", keep = {} },
+}
+local TALK = { "SAY", "YELL", "EMOTE", "TEXT_EMOTE", "CHANNEL", "COMMUNITIES_CHANNEL", "GUILD", "OFFICER",
+    "PARTY", "PARTY_LEADER", "RAID", "RAID_LEADER", "RAID_WARNING", "INSTANCE_CHAT", "INSTANCE_CHAT_LEADER",
+    "MONSTER_SAY", "MONSTER_YELL", "MONSTER_EMOTE", "MONSTER_PARTY" }
+
+local function ChatFilter(_, event)
+    local f = CHAT_FILTERS[ns.db.chatFilter or 1]
+    if not f or not f.keep then return false end
+    return not f.keep[event:sub(10)]
+end
+for _, e in ipairs(TALK) do
+    ChatFrameUtil.AddMessageEventFilter("CHAT_MSG_" .. e, ChatFilter)
+end
+
+ns.ChatFilterName = function()
+    local f = CHAT_FILTERS[ns.db.chatFilter or 1]
+    return f and f.name or ""
+end
+
+ns.CycleChatFilter = function()
+    ns.db.chatFilter = (ns.db.chatFilter or 1) % #CHAT_FILTERS + 1
+    ns.Print("chat: " .. ns.ChatFilterName())
+end
+
 -- ns.WheelSelect = function(down)
 --     if not wheel then BuildWheel() end
 --     if down and ns.BookShown and ns.BookShown() then return end
@@ -231,6 +305,11 @@ ns.WheelSelect = function(down)
         ws.used, ws.held, ws.t = false, true, GetTime()
         driverFrame:SetScript("OnUpdate", function()
             if IsShiftKeyDown() or IsControlKeyDown() then ws.used = true end
+            -- chat is select + X now, no more holding
+            -- if not ws.used and GetTime() - ws.t >= CHAT_HOLD then
+            --     ws.used = true
+            --     ToggleChat()
+            -- end
         end)
         return
     end
@@ -247,6 +326,8 @@ local function WheelCancel()
         if wheel then wheel:Hide() end
     end
 end
+
+ns.SelectUsed = WheelCancel
 
 -- JarStickSelect binds start to this while select is down
 local cancelBtn = CreateFrame("Button", "JarStickWheelCancel", UIParent)
