@@ -76,6 +76,20 @@ local function Glyph(key)
     return GetBindingText(key, 1)
 end
 
+-- confirm on A instead of X (setting). windows + menus only, out in the world X still interacts
+local function Swap(key)
+    if not ns.db.confirmA then return key end
+    if key == "PAD3" then return "PAD1" end
+    if key == "PAD1" then return "PAD3" end
+    return key
+end
+ns.UISwap = Swap
+
+local function UIGlyph(key)
+    return Glyph(Swap(key))
+end
+ns.UIGlyph = UIGlyph
+
 local function Wrap(i, n)
     if n < 1 then return 1 end
     return ((i - 1) % n) + 1
@@ -111,7 +125,8 @@ local function Highlight(frame)
     hl:SetPoint("TOPLEFT", -4, 4)
     hl:SetPoint("BOTTOMRIGHT", 4, -4)
     hl:SetFrameLevel(frame:GetFrameLevel() + 5)
-    hl.tag:SetText(Glyph("PAD3"))
+    -- hl.tag:SetText(Glyph("PAD3"))
+    hl.tag:SetText(ui:GetAttribute("uiopen") == 1 and UIGlyph("PAD3") or Glyph("PAD3"))
     hl:Show()
 end
 
@@ -615,7 +630,7 @@ end
 -- legend --------------------------------------------------------------------
 
 local function Entry(key, text)
-    return Glyph(key) .. " " .. text
+    return UIGlyph(key) .. " " .. text
 end
 
 local function NavEntry(text)
@@ -630,17 +645,17 @@ local function LegendEntries()
         if b1 then list[#list + 1] = Entry("PAD3", b1:GetText() or "Accept") end
         if b2 then list[#list + 1] = Entry("PAD1", b2:GetText() or "Decline") end
         list[#list + 1] = Entry("PAD2", "Close")
-        return list
+        return list, p
     elseif MenuNav() then
         local list = {}
         for _, e in ipairs(MenuNav().Legend()) do
             list[#list + 1] = e[1] == "NAV" and NavEntry(e[2]) or Entry(e[1], e[2])
         end
-        return list
+        return list, MenuNav().Anchor and MenuNav().Anchor()
     elseif BookShown() then
-        return ns.BookLegend()
+        return ns.BookLegend(), _G.JarStickBook
     elseif LootFrame:IsShown() then
-        return { Entry("PAD3", "Loot"), Entry("PAD4", "Loot all"), Entry("PAD2", "Close"), NavEntry("Item") }
+        return { Entry("PAD3", "Loot"), Entry("PAD4", "Loot all"), Entry("PAD2", "Close"), NavEntry("Item") }, LootFrame
     elseif NPC() then
         local api = NPC()
         local options, rewards = api.GetOptions(), api.GetRewardChoices()
@@ -658,36 +673,61 @@ local function LegendEntries()
         elseif #options > 1 then
             list[#list + 1] = NavEntry("Option")
         end
-        return list
+        local bubble = _G.JarsNPCChatBubble
+        return list, bubble and bubble:IsVisible() and bubble or nil
     elseif QuestFrame:IsShown() then
         if QuestFrameRewardPanel:IsVisible() then
             local list = { Entry("PAD3", "Complete"), Entry("PAD2", "Cancel") }
             if #RewardChoices() > 1 then list[#list + 1] = NavEntry("Reward") end
-            return list
+            return list, QuestFrame
         elseif QuestFrameProgressPanel:IsVisible() then
-            return { Entry("PAD3", "Continue"), Entry("PAD2", "Close") }
+            return { Entry("PAD3", "Continue"), Entry("PAD2", "Close") }, QuestFrame
         elseif QuestFrameDetailPanel:IsVisible() then
-            return { Entry("PAD3", "Accept"), Entry("PAD1", "Decline"), Entry("PAD2", "Close") }
+            return { Entry("PAD3", "Accept"), Entry("PAD1", "Decline"), Entry("PAD2", "Close") }, QuestFrame
         end
-        return { Entry("PAD3", "Select"), Entry("PAD2", "Close"), NavEntry("Quest") }
+        return { Entry("PAD3", "Select"), Entry("PAD2", "Close"), NavEntry("Quest") }, QuestFrame
     elseif GossipFrame:IsShown() then
-        return { Entry("PAD3", "Select"), Entry("PAD2", "Close"), NavEntry("Option") }
+        return { Entry("PAD3", "Select"), Entry("PAD2", "Close"), NavEntry("Option") }, GossipFrame
     elseif ShopActive() then
         local list = {}
         for _, e in ipairs(ShopActive().Legend()) do
             list[#list + 1] = e[1] == "NAV" and NavEntry(e[2]) or Entry(e[1], e[2])
         end
-        return list
+        return list, ShopActive().frame
     elseif Bags() then
         local use = MerchantFrame:IsShown() and "Sell" or "Use / equip"
-        return { Entry("PAD3", use), Entry("PAD4", "Delete"), Entry("PAD2", Shop() and "Back" or "Close"), NavEntry("Item") }
+        return { Entry("PAD3", use), Entry("PAD4", "Delete"), Entry("PAD2", Shop() and "Back" or "Close"), NavEntry("Item") }, Bags()
     elseif MerchantFrame:IsShown() then
-        return { Entry("PAD2", "Close"), Glyph("PADRSTICK") .. "+" .. Glyph("PADLSTICK") .. " Mouse to buy" }
+        return { Entry("PAD2", "Close"), Glyph("PADRSTICK") .. "+" .. Glyph("PADLSTICK") .. " Mouse to buy" }, MerchantFrame
+    end
+end
+
+local GAP = 8
+
+-- under the window it belongs to. no room under it: above it, no room there either: inside its bottom edge
+local function PlaceLegend(anchor)
+    legend:ClearAllPoints()
+    local bottom, top = anchor and anchor:GetBottom(), anchor and anchor:GetTop()
+    if not bottom or not top then
+        legend:SetFrameStrata("HIGH")
+        legend:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 150)
+        return
+    end
+    -- everything in legend units
+    local k = anchor:GetEffectiveScale() / legend:GetEffectiveScale()
+    local need = legend:GetHeight() + GAP
+    legend:SetFrameStrata("FULLSCREEN")
+    if bottom * k >= need then
+        legend:SetPoint("TOP", anchor, "BOTTOM", 0, -GAP)
+    elseif UIParent:GetHeight() * UIParent:GetEffectiveScale() / legend:GetEffectiveScale() - top * k >= need then
+        legend:SetPoint("BOTTOM", anchor, "TOP", 0, GAP)
+    else
+        legend:SetPoint("BOTTOM", anchor, "BOTTOM", 0, GAP)
     end
 end
 
 local function UpdateLegend()
-    local entries = LegendEntries()
+    local entries, anchor = LegendEntries()
     if not entries or ui:GetAttribute("uiopen") ~= 1 then
         legend:Hide()
         return
@@ -696,11 +736,11 @@ local function UpdateLegend()
     -- a faint bar between entries
     legend.text:SetText(table.concat(entries, "     |cff55555e||r     "))
     legend:SetWidth(legend.text:GetStringWidth() + 44)
-    -- npc chat: sit right under its text bubble, otherwise bottom center
+    PlaceLegend(anchor)
+    --[[ old spots: npc bubble, shop, config, else bottom center
     legend:ClearAllPoints()
     local bubble = _G.JarsNPCChatBubble
     local nav = not VisiblePopup() and MenuNav()
-    -- over the config window when that one runs into the bottom of the screen
     legend:SetFrameStrata(nav and nav.Anchor and nav.Anchor() == _G.JarForeverConfig and "FULLSCREEN" or "HIGH")
     if nav and nav.Anchor then
         legend:SetPoint("TOP", nav.Anchor(), "BOTTOM", 0, -10)
@@ -713,6 +753,7 @@ local function UpdateLegend()
     else
         legend:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 150)
     end
+    ]]
     legend:Show()
 end
 
@@ -1055,6 +1096,7 @@ local function CreateHandler()
     -- window open: pad keys go to the menu. else X interacts when something is in front
     ui:SetAttribute("refresh", [[
         local incombat = tostring(self:GetAttribute("state-combat")) == "1"
+        local swap = self:GetAttribute("swapconfirm") == 1
         local open, book = false, false
         local b1, b2, close
         for i = 1, self:GetAttribute("nwatch") do
@@ -1073,25 +1115,30 @@ local function CreateHandler()
             -- modded keys pass the bare name, the book reads shift/ctrl itself
             for i = 1, self:GetAttribute("nbook") do
                 local key = self:GetAttribute("bookkey" .. i)
+                local phys = key
+                if swap and key == "PAD3" then phys = "PAD1" elseif swap and key == "PAD1" then phys = "PAD3" end
                 for j = 1, self:GetAttribute("nbookmod") do
-                    self:SetBindingClick(true, self:GetAttribute("bookmod" .. j) .. key, "JarStickUIKey", key)
+                    -- self:SetBindingClick(true, self:GetAttribute("bookmod" .. j) .. key, "JarStickUIKey", key)
+                    self:SetBindingClick(true, self:GetAttribute("bookmod" .. j) .. phys, "JarStickUIKey", key)
                 end
             end
         elseif open then
             local bagbtn = self:GetAttribute("bagbtn") or ""
             for i = 1, self:GetAttribute("nnav") do
                 local key = self:GetAttribute("navkey" .. i)
+                local phys = key
+                if swap and key == "PAD3" then phys = "PAD1" elseif swap and key == "PAD1" then phys = "PAD3" end
                 if b1 and key == "PAD3" and b1 ~= "" then
-                    self:SetBindingClick(true, key, b1, "LeftButton")
+                    self:SetBindingClick(true, phys, b1, "LeftButton")
                 elseif not b1 and key == "PAD3" and bagbtn ~= "" then
                     -- right click on the bag item: use, equip, or sell at a vendor
-                    self:SetBindingClick(true, key, bagbtn, "RightButton")
+                    self:SetBindingClick(true, phys, bagbtn, "RightButton")
                 elseif b1 and key == "PAD1" and b2 ~= "" then
-                    self:SetBindingClick(true, key, b2, "LeftButton")
+                    self:SetBindingClick(true, phys, b2, "LeftButton")
                 elseif b1 and key == "PAD2" and close ~= "" then
-                    self:SetBindingClick(true, key, close, "LeftButton")
+                    self:SetBindingClick(true, phys, close, "LeftButton")
                 else
-                    self:SetBindingClick(true, key, "JarStickUIKey", key)
+                    self:SetBindingClick(true, phys, "JarStickUIKey", key)
                 end
             end
         elseif self:GetFrameRef("pL"):IsShown() or self:GetFrameRef("pR"):IsShown() then
@@ -1119,6 +1166,7 @@ local function CreateHandler()
     ui:SetFrameRef("pR", ns.panels.R)
     ui:SetAttribute("panelside", ns.db.panelSide or "L")
     ui:SetAttribute("panelidx", ns.db.panelIdx or 1)
+    ui:SetAttribute("swapconfirm", ns.db.confirmA and 1 or 0)
     CreatePanelHandlers()
     ui:HookScript("OnAttributeChanged", function(_, name, value)
         if name == "uiopen" then OnUIMode(value == 1) end
@@ -1271,6 +1319,16 @@ end
 ns.PokeUI = function()
     PokeHandler()
     if ui then RefreshSoon() end
+end
+
+-- config toggle for A / X confirm
+ns.ApplyConfirm = function()
+    jf.RunWhenSafe("confirmA", function()
+        if not ui then return end
+        ui:SetAttribute("swapconfirm", ns.db.confirmA and 1 or 0)
+        PokeHandler()
+        RefreshSoon()
+    end)
 end
 
 ns.PanelChanged = function()

@@ -31,7 +31,7 @@ Builder.__index = Builder
 
 -- width a widget gets, less inside a card
 function Builder:W()
-    return CONTENT_W - 2 * (self.inset or 0)
+    return (self.width or CONTENT_W) - 2 * (self.inset or 0)
 end
 
 function Builder:Place(widget, height)
@@ -103,7 +103,7 @@ function Builder:Header(text)
     self:Spacer(self.y == 0 and 2 or 12)
     local card = CreateFrame("Frame", nil, self.content)
     card:SetPoint("TOPLEFT", 0, self.y)
-    card:SetWidth(CONTENT_W)
+    card:SetWidth(self.width or CONTENT_W)
     -- under the widgets, they sit one level up on content
     card:SetFrameLevel(self.content:GetFrameLevel())
     local fill = ns.Shape(card, "round", "BACKGROUND", 1, 1, 1, 0.035)
@@ -323,9 +323,12 @@ function Builder:Toggle(text, options, get, set)
     label:SetText(text)
 
     -- segmented control: dark well, the picked one is a filled amber pill
+    -- 4 options at 100 ran past the card, squeeze them to fit
+    local bw = math.min(100, math.floor((self:W() - 186) / #options))
     local well = CreateFrame("Frame", nil, f)
     well:SetPoint("LEFT", 180, 0)
-    well:SetSize(#options * 100 + 6, 34)
+    -- well:SetSize(#options * 100 + 6, 34)
+    well:SetSize(#options * bw + 6, 34)
     local wf = ns.Shape(well, "round", "BACKGROUND", 0, 0, 0, 0.35)
     wf:SetAllPoints()
     local wl = ns.Shape(well, "roundline", "BORDER", 1, 1, 1, 0.06)
@@ -341,7 +344,7 @@ function Builder:Toggle(text, options, get, set)
     end
     local x = 3
     for _, opt in ipairs(options) do
-        local b = self:NewButton(well, opt[1], 100, 28, function()
+        local b = self:NewButton(well, opt[1], bw, 28, function()
             set(opt[2])
             Sync()
         end)
@@ -354,7 +357,7 @@ function Builder:Toggle(text, options, get, set)
         b:SetScript("OnMouseDown", nil)
         b:SetScript("OnMouseUp", nil)
         btns[#btns + 1] = b
-        x = x + 100
+        x = x + bw
     end
     self:OnRefresh(Sync)
     Sync()
@@ -449,6 +452,14 @@ function Builder:Input(text, get)
     return f
 end
 
+-- builder for a page outside this window (prog auras has its own). caller sets the
+-- content as its scroll child and calls CloseCard when done adding
+function ns.NewBuilder(parent, width)
+    local content = CreateFrame("Frame", nil, parent)
+    content:SetSize(width, 1)
+    return setmetatable({ content = content, y = 0, refreshers = {}, items = {}, found = {}, width = width }, Builder)
+end
+
 -------------------------------------------------------------------------------
 -- Shared menu helper, long media lists need to scroll
 -------------------------------------------------------------------------------
@@ -469,19 +480,38 @@ local tabs = {}
 local nav = { i = 1 } -- pad cursor, index into the open page's visible items
 local overlay, search, flash
 
--- sidebar rows, a group only lists its pages while one of them is open
+-- sidebar rows, a group only lists its pages while it's open. the list scrolls
+-- under the search box once it runs past the bottom
+local ROW_H = 34
 local sideRows, openGroup = {}, nil
+local sideScroll, sideList
 local function LayoutSidebar()
     local row = 0
     for _, r in ipairs(sideRows) do
         local show = r.head or not r.group or r.group == openGroup
         r.frame:SetShown(show)
         if show then
-            -- r.frame:SetPoint("TOPLEFT", 10, -12 - row * 34)
-            r.frame:SetPoint("TOPLEFT", 10, -52 - row * 34) -- search box on top
+            -- r.frame:SetPoint("TOPLEFT", 10, -52 - row * 34) -- search box on top
+            r.frame:ClearAllPoints()
+            r.frame:SetPoint("TOPLEFT", 10, -row * ROW_H)
+            r.frame.sideY = row * ROW_H
             row = row + 1
         end
         if r.head then r.frame.label:SetText((r.group == openGroup and "-  " or "+  ") .. string.upper(r.group)) end
+    end
+    sideList:SetHeight(math.max(1, row * ROW_H))
+    sideScroll:UpdateScrollChildRect()
+    sideScroll:SetVerticalScroll(math.min(sideScroll:GetVerticalScroll(), sideScroll:GetVerticalScrollRange()))
+end
+
+-- keep the picked page in view, the pad shoulders can land anywhere
+local function SidebarShow(btn)
+    local y, top, h = btn.sideY, sideScroll:GetVerticalScroll(), sideScroll:GetHeight()
+    if not y then return end
+    if y < top then
+        sideScroll:SetVerticalScroll(y)
+    elseif y + ROW_H > top + h then
+        sideScroll:SetVerticalScroll(math.min(y + ROW_H - h, sideScroll:GetVerticalScrollRange()))
     end
 end
 
@@ -508,6 +538,7 @@ local function ShowTab(tab)
         openGroup = tab.info.group
         LayoutSidebar()
     end
+    SidebarShow(tab.button)
     -- picked page: tinted pill, warm text
     tab.button.bg:SetVertexColor(1, 0.55, 0, 0.16)
     tab.button.label:SetTextColor(1, 0.70, 0.36)
@@ -911,19 +942,36 @@ local function CreateWindow()
         OverlayPaint()
     end)
 
+    sideScroll = CreateFrame("ScrollFrame", nil, sidebar)
+    sideScroll:SetPoint("TOPLEFT", 0, -52) -- search box on top
+    sideScroll:SetPoint("BOTTOMRIGHT", -1, 8)
+    sideList = CreateFrame("Frame", nil, sideScroll)
+    sideList:SetSize(SIDEBAR_W, 1)
+    sideScroll:SetScrollChild(sideList)
+    sideScroll:EnableMouseWheel(true)
+    sideScroll:SetScript("OnMouseWheel", function(self, delta)
+        local y = self:GetVerticalScroll() - delta * ROW_H * 2
+        self:SetVerticalScroll(math.max(0, math.min(y, self:GetVerticalScrollRange())))
+    end)
+
     -- panels in a group get a heading row and sit indented under it.
-    -- clicking the heading opens the groups first page
+    -- clicking the heading opens the groups first page, clicking it again folds it
     local lastGroup
     for i, info in ipairs(ns.panelList) do
         if info.group and info.group ~= lastGroup then
             local group = info.group
-            local head = CreateFrame("Button", nil, sidebar)
+            local head = CreateFrame("Button", nil, sideList)
             head:SetSize(SIDEBAR_W - 20, 32)
             head.label = NewLabel(head, 10, UI.textDim)
             head.label:SetPoint("LEFT", 12, 0)
             head:SetScript("OnEnter", function() head.label:SetTextColor(unpack(UI.text)) end)
             head:SetScript("OnLeave", function() head.label:SetTextColor(unpack(UI.textDim)) end)
             head:SetScript("OnClick", function()
+                if openGroup == group then
+                    openGroup = nil
+                    LayoutSidebar()
+                    return
+                end
                 for _, t in ipairs(tabs) do
                     if t.info.group == group then
                         ShowTab(t)
@@ -934,7 +982,7 @@ local function CreateWindow()
             sideRows[#sideRows + 1] = { frame = head, head = true, group = group }
         end
         lastGroup = info.group
-        local btn = CreateFrame("Button", nil, sidebar)
+        local btn = CreateFrame("Button", nil, sideList)
         btn:SetSize(SIDEBAR_W - 20, 32)
         sideRows[#sideRows + 1] = { frame = btn, group = info.group }
         btn.bg = ns.Shape(btn, "round", "BACKGROUND", 1, 0.55, 0, 0)

@@ -1056,7 +1056,8 @@ ns.BookShown = function()
 end
 
 ns.BookKey = function(key)
-    if place then return PlaceKey(key) end
+    -- placing is by real button, undo the A / X confirm swap
+    if place then return PlaceKey(ns.UISwap and ns.UISwap(key) or key) end
     if key == "PADFORWARD" or key == "PAD2" then
         book:Hide()
         return
@@ -1082,10 +1083,10 @@ ns.BookKey = function(key)
 end
 
 ns.BookLegend = function()
-    local function E(key, text) return Glyph(key) .. " " .. text end
+    local function E(key, text) return (ns.UIGlyph and ns.UIGlyph(key) or Glyph(key)) .. " " .. text end
     local nav = Glyph("PADDUP") .. Glyph("PADDDOWN")
     if place and place.grid then
-        return { E("PAD3", "Drop here"), nav .. " Move", Glyph("PADLSHOULDER") .. Glyph("PADRSHOULDER") .. " Grid", E("PADFORWARD", "Back") }
+        return { Glyph("PAD3") .. " Drop here", nav .. " Move", Glyph("PADLSHOULDER") .. Glyph("PADRSHOULDER") .. " Grid", E("PADFORWARD", "Back") }
     elseif place then
         return { Glyph("PAD1") .. Glyph("PAD2") .. Glyph("PAD3") .. Glyph("PAD4") .. " Place",
             Glyph("PADDUP") .. Glyph("PADDRIGHT") .. " Bar", Glyph("PADLTRIGGER") .. Glyph("PADRTRIGGER") .. " Hold for 5-12",

@@ -1,11 +1,11 @@
-## Interface: 120105, 120100
+## Interface: 120107, 120100
 ## Title: Itsu:UI
 ## Notes: Jar's action bars, unit frames, cast bars, bags, NPC chat, class resource, XP bar, grid and a controller mode in one addon
 ## Author: Jar
 ## Version: 1.1
 ## SavedVariables: JarForeverDB, ItsuUIErrorsDB
 ## SavedVariablesPerCharacter: JarForeverCharDB
-## OptionalDeps: JarsErrorTrap, JarGrid, JarsAddonConfig, JarsBags, JarsCastbar, JarsG13Bars, JarsNPCChat, JarsResourceCounter, JarsTextures, juf, JarsFontChanger, JarStick
+## OptionalDeps: JarsErrorTrap, JarGrid, JarsAddonConfig, JarsBags, JarsCastbar, JarsG13Bars, JarsNPCChat, JarsResourceCounter, JarsTextures, juf, JarsFontChanger, JarStick, JarsMouseActionBars, JarsEasyTracker, JarsSpellIDTooltip, JarsRaid
 
 # error trap goes first so it catches the rest
 Modules\ErrorTrap.lua
@@ -30,6 +30,11 @@ Modules\ResourceCounter.lua
 Modules\XPBar.lua
 Modules\QuestTracker.lua
 Modules\StanceBar.lua
+Modules\MouseBars.lua
+Modules\ProgAuras.lua
+Modules\ProgAuras\Window.lua
+Modules\TooltipIDs.lua
+Modules\RaidFrames.lua
 Modules\GameMenu.lua
 Modules\Skins.lua
 Modules\Grid.lua

@@ -22,6 +22,7 @@ local defaults = {
     reticle = false,       -- center crosshair, the X prompt shows either way
     reticleScale = 1.5,
     promptGap = 30,         -- px between the crosshair and the X prompt, before scale
+    confirmA = false,       -- A confirms in windows and menus, X takes As old job
     objectIcon = true,      -- blizzards marker on the soft interact object
     partyHealth = "both",   -- special layer party colors: border, fill, both, off
     zoomSpeed = 1.0,

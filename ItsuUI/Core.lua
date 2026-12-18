@@ -362,6 +362,10 @@ ns.OLD_ADDONS = {
     grid       = "JarGrid",
     fonts      = "JarsFontChanger",
     controller = "JarStick",
+    mouseBars  = "JarsMouseActionBars",
+    progAuras  = "JarsEasyTracker",
+    tooltipIds = "JarsSpellIDTooltip",
+    raid       = "JarsRaid",
 }
 local OLD_NO_MODULE = { "JarsAddonConfig", "JarsTextures", "JarsErrorTrap" }
 
@@ -449,6 +453,10 @@ local function InitDB()
     db.modules = db.modules or {}
     -- keyboard bars by default, the controller is the other half of that switch
     if db.modules.controller == nil then db.modules.controller = false end
+    -- mouse bars are opt in
+    if db.modules.mouseBars == nil then db.modules.mouseBars = false end
+    if db.modules.progAuras == nil then db.modules.progAuras = false end
+    if db.modules.raid == nil then db.modules.raid = false end
     for _, key in ipairs({ "unitFrames", "bars", "cast", "bags", "npc", "rc", "grid", "xp", "gameMenu", "stance", "controller", "quests" }) do
         db[key] = db[key] or {}
     end

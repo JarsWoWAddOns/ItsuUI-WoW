@@ -437,9 +437,19 @@ local function HideBlizzardUnitFrames()
     end)
 end
 
--- party only, and only when ours are on. raid container is left alone
+-- raid frames can take the party over, then ours stay off
+local function RaidHasParty()
+    return ns.RaidOwnsParty and ns.RaidOwnsParty()
+end
+
+local function PartyOn()
+    return JarUnitFramesDB.showPartyFrames and not RaidHasParty()
+end
+
+-- party only, and only when ours (or the raid frames) draw it. raid container is left alone
 local function HideBlizzardPartyFrames()
-    if not JarUnitFramesDB.showPartyFrames then return end
+    -- if not JarUnitFramesDB.showPartyFrames then return end
+    if not (JarUnitFramesDB.showPartyFrames or RaidHasParty()) then return end
     RunWhenSafe("blizzParty", function()
         if PartyFrame then
             DisableBlizzardFrame(PartyFrame)
@@ -1990,7 +2000,7 @@ function SetupFrames()
         if JarUnitFramesDB.showPetFrame then
             petFrame = petFrame or CreatePetFrame()
         end
-        if JarUnitFramesDB.showPartyFrames and not partyFrames[1] then
+        if PartyOn() and not partyFrames[1] then
             for i = 1, 4 do
                 partyFrames[i] = CreatePartyFrame(i)
             end
@@ -2020,11 +2030,17 @@ function SetupFrames()
         SetFrameEnabled(targetTargetFrame, JarUnitFramesDB.showTargetTargetFrame)
         SetFrameEnabled(petFrame, JarUnitFramesDB.showPetFrame)
         for i = 1, 4 do
-            SetFrameEnabled(partyFrames[i], JarUnitFramesDB.showPartyFrames)
+            SetFrameEnabled(partyFrames[i], PartyOn())
         end
 
         UpdateAllFrames()
     end)
+end
+
+-- raid frames flip this when they take the party
+function ns.UnitFramesSetup()
+    HideBlizzardPartyFrames()
+    SetupFrames()
 end
 
 -- Event handler
@@ -2288,6 +2304,9 @@ for i, page in ipairs(PAGES) do
         end
 
         b:Header(page.title)
+        if key == "party" and RaidHasParty() then
+            b:Note("Raid Frames are drawing the party right now, so these stay off. Untick Use for parties too under Raid Frames > Frames to get them back.")
+        end
         b:Check("Show " .. page.title .. " Frame" .. (key == "party" and "s" or ""),
             function() return DB[page.show] end,
             function(v)

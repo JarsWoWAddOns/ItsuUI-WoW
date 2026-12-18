@@ -111,6 +111,10 @@ ns.RegisterModule("controller", "Controller", function()
             function(v) db.promptGap = v; js.UpdateReticle() end, Fmt(0))
         b:Check("X interacts in combat too", Key("interactInCombat", js.ApplyInteract))
         b:Check("Blizzard's hand marker on the object you're facing", Key("objectIcon", js.ApplyObjectIcon))
+        b:Toggle("Confirm button", { { "X", false }, { "A", true } },
+            function() return db.confirmA == true end,
+            function(v) db.confirmA = v; js.ApplyConfirm() end)
+        b:Note("Which button accepts, picks and learns in windows, menus, popups and this config window. The other one takes the decline / unlearn spot. Out in the world X still interacts and A still jumps.")
         b:Note("X uses the NPC or object in front of you. With a gossip, quest, loot or bag window open the pad drives that window: a legend shows what X / A / B / Y do and the d-pad moves the cursor.")
 
         b:Header("Controller")
