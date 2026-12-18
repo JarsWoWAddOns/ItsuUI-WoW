@@ -52,6 +52,7 @@ local defaults = {
     partyShowOnlyMyBuffs = true,
     playerWidth = 220,
     targetWidth = 220,
+    style = "hairline",   -- hairline, readout, shade, classic
 }
 
 -- per frame sizes + aura spots. "tot" is target of target
@@ -167,32 +168,78 @@ local function RestoreFramePosition(frame, savedPosTable)
     frame:SetPoint(savedPosTable.point, UIParent, savedPosTable.point, savedPosTable.x, savedPosTable.y)
 end
 
+-------------------------------------------------------------------------------
+-- Frame styles. every style uses the same bars + text, it just moves and paints them
+-------------------------------------------------------------------------------
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+local STYLES = {
+    { "Hairline", "hairline" },
+    { "Readout", "readout" },
+    { "Shade", "shade" },
+    { "Classic", "classic" },
+}
+-- starting bar heights (health, power), classic keeps the old per frame keys
+local STYLE_BARS = {
+    hairline = { big = { 8, 3 }, small = { 6, 2 } },
+    readout  = { big = { 8, 4 }, small = { 6, 3 } },
+    shade    = { big = { 30, 5 }, small = { 24, 3 } },
+}
+local BIG = { player = true, target = true, focus = true }
+local DIM = { 0.63, 0.63, 0.67 }
+
+local function Style()
+    return JarUnitFramesDB.style or "hairline"
+end
+
+-- heights are saved per style so flipping styles doesnt wreck the others
+local function BarKeys(key)
+    local s = Style()
+    if s == "classic" then return key .. "Health", key .. "Power" end
+    return s .. "_" .. key .. "Health", s .. "_" .. key .. "Power"
+end
+
+local function Bars(key)
+    local DB = JarUnitFramesDB
+    local hk, pk = BarKeys(key)
+    if DB[hk] == nil or DB[pk] == nil then
+        local d = STYLE_BARS[Style()][BIG[key] and "big" or "small"]
+        DB[hk], DB[pk] = DB[hk] or d[1], DB[pk] or d[2]
+    end
+    return DB[hk], DB[pk]
+end
+
+local function PctMult(f)
+    if Style() == "readout" then return BIG[f.key] and 2.6 or 1.7 end
+    return 1.1
+end
+
 -- Helper function to update bar textures
 local function UpdateFrameTextures(frame)
-    local texture = ns.GetTexture()
+    -- local texture = ns.GetTexture()
+    local texture = Style() == "classic" and ns.GetTexture() or FLAT
     frame.healthBar:SetStatusBarTexture(texture)
     frame.healthBar.bg:SetTexture(texture)
     frame.powerBar:SetStatusBarTexture(texture)
     frame.powerBar.bg:SetTexture(texture)
 end
 
+-- classic keeps the outline, the new styles use a drop shadow
 local function UpdateFrameFonts(frame)
     local font = ns.GetFont()
-    local fontSize = JarUnitFramesDB.fontSize or 12
-    
-    -- Apply fonts directly
-    if frame.healthText then
-        frame.healthText:SetFont(font, fontSize, "OUTLINE")
+    local size = JarUnitFramesDB.fontSize or 12
+    local classic = Style() == "classic"
+    local function Set(fs, mult)
+        if not fs then return end
+        fs:SetFont(font, size * (mult or 1), classic and "OUTLINE" or "")
+        fs:SetShadowColor(0, 0, 0, 1)
+        fs:SetShadowOffset(classic and 0 or 1, classic and 0 or -1)
     end
-    if frame.name then
-        frame.name:SetFont(font, fontSize, "OUTLINE")
-    end
-    if frame.levelText then
-        frame.levelText:SetFont(font, fontSize, "OUTLINE")
-    end
-    if frame.ilvlText then
-        frame.ilvlText:SetFont(font, fontSize, "OUTLINE")
-    end
+    Set(frame.healthText, classic and 1 or 0.9)
+    Set(frame.name)
+    Set(frame.levelText, classic and 1 or 0.85)
+    Set(frame.ilvlText)
+    if frame.pctText then Set(frame.pctText, PctMult(frame)) end
+    if frame.tallyText then Set(frame.tallyText, 0.9) end
 end
 
 -- unit watch drives show/hide, we just turn it on or off
@@ -267,7 +314,8 @@ local function CanUseAuraContainers()
 end
 
 -- style each AuraButton once, cant touch them later while auras are secret
-local function NewAuraButtonInit(o)
+-- round icons. mine = this group only holds my auras, so it gets the class color ring
+local function NewAuraButtonInit(o, mine)
     return function(btn)
         btn:SetSize(o.size, o.size)
         btn:SetTooltipAnchorPoint(o.tooltip or "ANCHOR_RIGHT")
@@ -275,14 +323,24 @@ local function NewAuraButtonInit(o)
 
         local icon = btn:CreateTexture(nil, "ARTWORK")
         icon:SetAllPoints()
+        icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        ns.RoundIcon(icon)
         btn:SetIcon(icon)
 
-        if o.bordered then
-            icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-            local border = btn:CreateTexture(nil, "OVERLAY")
-            border:SetAllPoints()
-            border:SetTexture("Interface\\Buttons\\UI-Debuff-Overlays")
-            border:SetTexCoord(0.296875, 0.5703125, 0, 0.515625)
+        -- if o.bordered then
+        --     local border = btn:CreateTexture(nil, "OVERLAY")
+        --     border:SetAllPoints()
+        --     border:SetTexture("Interface\\Buttons\\UI-Debuff-Overlays")
+        --     border:SetTexCoord(0.296875, 0.5703125, 0, 0.515625)
+        -- end
+        local ring = ns.Shape(btn, "ring", "OVERLAY", 0, 0, 0, 0.85)
+        ring:SetPoint("TOPLEFT", -1, 1)
+        ring:SetPoint("BOTTOMRIGHT", 1, -1)
+        if mine then
+            local c = RAID_CLASS_COLORS[select(2, UnitClass("player"))]
+            if c then ring:SetVertexColor(c.r, c.g, c.b, 1) end
+            ring:SetPoint("TOPLEFT", -2, 2)
+            ring:SetPoint("BOTTOMRIGHT", 2, -2)
         end
 
         -- no cooldown spiral, same as before
@@ -292,6 +350,18 @@ local function NewAuraButtonInit(o)
             btn:SetApplicationCount(count, {})
         end
     end
+end
+
+-- filter for one group of a row. "Not Self" turns the mine group off
+local function GroupFilter(c, key, filter)
+    if not c.split or key == "boss" then return filter, true end
+    local notMine = filter:find("!PLAYER", 1, true)
+    if key == "mine" then
+        if notMine then return filter, false end
+        return filter .. "|PLAYER", true
+    end
+    if notMine then return filter, true end
+    return filter .. "|!PLAYER", true
 end
 
 -- boss first = a "boss" group then everything else
@@ -305,8 +375,10 @@ local function CreateAuraRow(parent, o)
     c:SetFlowLayoutMaximumLineSize(o.perRow * (o.size + 2))
     c.isBuff = o.isBuff
     c.groups = o.bossFirst and { "boss", "auras" } or { "auras" }
+    -- debuffs: mine go in their own group (before the rest) so they can be ringed
+    c.split = not o.isBuff
+    if c.split then table.insert(c.groups, #c.groups, "mine") end
 
-    local init = NewAuraButtonInit(o)
     for _, key in ipairs(c.groups) do
         local filters
         if key == "boss" then
@@ -316,9 +388,10 @@ local function CreateAuraRow(parent, o)
         elseif o.hidePermanent then
             filters = { maxDuration = math.huge }
         end
-        c:AddAuraGroup(key, o.filter, {
+        local filter = GroupFilter(c, key, o.filter)
+        c:AddAuraGroup(key, filter, {
             maxFrameCount = o.max,
-            initializeFrame = init,
+            initializeFrame = NewAuraButtonInit(o, key == "mine"),
             candidateFilters = filters,
             sortMethod = AuraContainerSortMethod.AuraInstanceIDOnly,
             sortDirection = AuraContainerSortDirection.Normal,
@@ -326,6 +399,9 @@ local function CreateAuraRow(parent, o)
         })
     end
 
+    for _, key in ipairs(c.groups) do
+        c:SetAuraGroupEnabled(key, select(2, GroupFilter(c, key, o.filter)))
+    end
     c:SetUnit(o.unit)
     c:SetEnabled(o.enabled ~= false)
     return c
@@ -334,7 +410,9 @@ end
 local function SetAuraRowFilter(c, filter)
     if not c then return end
     for _, key in ipairs(c.groups) do
-        c:SetAuraGroupFilterString(key, filter)
+        local f, on = GroupFilter(c, key, filter)
+        c:SetAuraGroupFilterString(key, f)
+        c:SetAuraGroupEnabled(key, on)
     end
 end
 
@@ -355,16 +433,18 @@ local function PlaceAuraRow(f, c, pos, scale)
     if not c then return end
     local right = MIRRORED[f.key]
     local p
+    -- the style says what the rows hang off (classic: bar / name / power, the rest: the frame)
+    local top, bottom, side = f.auraTop or f.healthBar, f.auraBottom or f.name, f.auraSide or f.powerBar
     if pos == "above" then
-        p = right and { "BOTTOMRIGHT", f.healthBar, "TOPRIGHT", 0, 2, -1, 1 }
-            or { "BOTTOMLEFT", f.healthBar, "TOPLEFT", 0, 2, 1, 1 }
+        p = right and { "BOTTOMRIGHT", top, "TOPRIGHT", 0, 2, -1, 1 }
+            or { "BOTTOMLEFT", top, "TOPLEFT", 0, 2, 1, 1 }
     elseif pos == "below" then
-        p = right and { "TOPRIGHT", f.name, "BOTTOMRIGHT", 0, -2, -1, -1 }
-            or { "TOPLEFT", f.name, "BOTTOMLEFT", 0, -2, 1, -1 }
+        p = right and { "TOPRIGHT", bottom, "BOTTOMRIGHT", 0, -2, -1, -1 }
+            or { "TOPLEFT", bottom, "BOTTOMLEFT", 0, -2, 1, -1 }
     elseif pos == "left" then
-        p = { "BOTTOMRIGHT", f.powerBar, "BOTTOMLEFT", -2, 0, -1, 1 }
+        p = { "BOTTOMRIGHT", side, "BOTTOMLEFT", -2, 0, -1, 1 }
     else
-        p = { "BOTTOMLEFT", f.powerBar, "BOTTOMRIGHT", 2, 0, 1, 1 }
+        p = { "BOTTOMLEFT", side, "BOTTOMRIGHT", 2, 0, 1, 1 }
     end
     c:SetScale(scale)
     c:ClearAllPoints()
@@ -373,26 +453,303 @@ local function PlaceAuraRow(f, c, pos, scale)
     c:SetFlowLayoutGrowthDirection(p[6], p[7])
 end
 
--- bar heights, width and aura rows from the db. gaps stay put: 2 between the bars
--- (party has none), name 5 under the power bar
+local DIM_HEX = "|cff8c8c96"
+
+-- secrets go straight in, BreakUpLargeNumbers takes them fine
+local function FillTally(f)
+    local unit = f.tallyUnit
+    if not unit or not UnitExists(unit) then return end
+    f.tallyText:SetFormattedText("%s / %s   %s%s / %s|r",
+        BreakUpLargeNumbers(UnitHealth(unit)), BreakUpLargeNumbers(UnitHealthMax(unit)),
+        f.powerHex or DIM_HEX, BreakUpLargeNumbers(UnitPower(unit)), BreakUpLargeNumbers(UnitPowerMax(unit)))
+end
+
+-- bits only the new styles use, made once
+local function StyleBits(f)
+    if f.pctText then return end
+    f.pctText = f.healthBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.pctText:SetTextColor(0.95, 0.95, 0.97)
+    f.edge = f.healthBar:CreateTexture(nil, "OVERLAY")
+    f.edge:SetTexture(FLAT)
+    f.edge:Hide()
+    ns.Glass(f, 0.82)
+    f.glassFill:Hide()
+    f.glassLine:Hide()
+
+    -- hp + power numbers under the frame, only while the mouse is on it
+    f.tally = CreateFrame("Frame", nil, f)
+    f.tally:SetFrameLevel(f:GetFrameLevel() + 20)
+    f.tally:SetSize(1, 1)
+    f.tally:Hide()
+    f.tallyText = f.tally:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.tallyText:SetPoint("TOPLEFT")
+    f:HookScript("OnEnter", function(self)
+        if Style() == "classic" then return end
+        self.tally:Show()
+        FillTally(self)
+    end)
+    f:HookScript("OnLeave", function(self) self.tally:Hide() end)
+end
+
+-- classic is the old layout, put back exactly so switching back needs no reload
+local function ClassicLayout(f, w, hp, pw)
+    local key, hb, pb = f.key, f.healthBar, f.powerBar
+    hb:SetSize(w, hp)
+    if key == "party" then
+        hb:SetPoint("TOP", 0, -7)
+        pb:SetPoint("TOP", hb, "BOTTOM", 0, 0)
+        f.healthText:SetPoint("RIGHT", hb, "RIGHT", -3, 0)
+        f.name:SetPoint("TOPLEFT", pb, "BOTTOMLEFT", 0, -2)
+        f:SetSize(w, 7 + hp + pw + 10)
+        f.healthText:SetTextColor(1, 1, 0)
+        return
+    end
+    hb:SetPoint("TOP", 0, 0)
+    pb:SetPoint("TOP", 0, -(hp + 2))
+    if key == "player" then
+        f.healthText:SetPoint("RIGHT", hb, "RIGHT", -5, 0)
+        f.levelText:SetPoint("LEFT", hb, "LEFT", 5, 0)
+        f.statusIcons:SetPoint("LEFT", hb, "LEFT", 2, 0)
+    else
+        f.healthText:SetPoint("LEFT", hb, "LEFT", 5, 0)
+        if f.levelText then f.levelText:SetPoint("RIGHT", hb, "RIGHT", -5, 0) end
+    end
+    if MIRRORED[key] then
+        f.name:SetPoint("TOPRIGHT", pb, "BOTTOMRIGHT", 0, -5)
+    else
+        f.name:SetPoint("TOPLEFT", pb, "BOTTOMLEFT", 0, -5)
+    end
+    if f.ilvlText then f.ilvlText:SetPoint("TOPLEFT", pb, "BOTTOMLEFT", 0, -5) end
+    f:SetSize(w, hp + 2 + pw + ((key == "player" or key == "target") and 15 or 0))
+    f.healthText:SetTextColor(NORMAL_FONT_COLOR:GetRGB())
+end
+
+local function ApplyStyle(f)
+    StyleBits(f)
+    local DB, key, s = JarUnitFramesDB, f.key, Style()
+    local w = DB[key .. "Width"]
+    local hp, pw = Bars(key)
+    local m = MIRRORED[key]
+    local L, R = m and "RIGHT" or "LEFT", m and "LEFT" or "RIGHT"
+    local dir = m and -1 or 1
+    local hb, pb = f.healthBar, f.powerBar
+    local classic = s == "classic"
+    local size = DB.fontSize or 12
+    local rowH = math.floor(size * 1.25 + 2)
+    local alpha = ns.db.general.bgAlpha
+
+    for _, r in ipairs({ hb, pb, f.name, f.healthText, f.pctText, f.edge }) do r:ClearAllPoints() end
+    -- these only exist on some frames
+    if f.levelText then f.levelText:ClearAllPoints() end
+    if f.ilvlText then f.ilvlText:ClearAllPoints() end
+    if f.statusIcons then f.statusIcons:ClearAllPoints() end
+
+    hb.border:SetShown(classic)
+    pb.border:SetShown(classic)
+    f.glassFill:SetShown(s == "readout")
+    f.glassLine:SetShown(s == "readout")
+    f.edge:SetShown(s == "shade")
+    f.pctText:SetShown(not classic)
+    -- f.healthText:SetShown(classic or BIG[key])
+    f.healthText:SetShown(classic)
+    if f.levelText then f.levelText:SetShown(classic) end
+    -- power bar tooltip eats the hover on the new styles
+    pb:EnableMouse(classic)
+    f.tally:ClearAllPoints()
+    f.tally:SetPoint("TOP" .. L, f, "BOTTOM" .. L, 0, -4)
+    f.tallyText:ClearAllPoints()
+    f.tallyText:SetPoint("TOP" .. L)
+    f.tallyText:SetJustifyH(m and "RIGHT" or "LEFT")
+    if classic then f.tally:Hide() end
+    f.shadow:SetColorTexture(0, 0, 0, classic and alpha or 0)
+    pb.bg:SetAlpha(classic and alpha or 1)
+    hb.bg:SetAlpha((classic and key == "party") and alpha or 1)
+    pb:SetShown(pw > 0)
+    pb:SetSize(w, math.max(pw, 1))
+    f.name:SetWordWrap(false)
+    f.name:SetJustifyH(m and "RIGHT" or "LEFT")
+    f.pctFmt = s == "hairline" and "%.0f" or (s == "readout" and "%.0f" or "%.0f%%")
+
+    if classic then
+        f.name:SetWidth(0)
+        ClassicLayout(f, w, hp, pw)
+        f.name:SetTextColor(NORMAL_FONT_COLOR:GetRGB())
+        if f.levelText then f.levelText:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end
+        f.auraTop, f.auraBottom, f.auraSide = hb, f.name, pb
+    else
+        if s == "hairline" then
+            -- name + numbers on a row, thin bars under it
+            f.name:SetPoint("TOP" .. L, f, "TOP" .. L, 0, 0)
+            f.name:SetWidth(w * 0.6)
+            f.pctText:SetPoint("TOP" .. R, f, "TOP" .. R, 0, 0)
+            f.healthText:SetPoint(R, f.pctText, L, -6 * dir, 0)
+            hb:SetSize(w, hp)
+            hb:SetPoint("TOP" .. L, f, "TOP" .. L, 0, -(rowH + 3))
+            pb:SetPoint("TOP", hb, "BOTTOM", 0, -3)
+            f:SetSize(w, rowH + 3 + hp + (pw > 0 and 3 + pw or 0))
+        elseif s == "readout" then
+            -- big percent on one side, name + bars on the other, glass behind
+            local pad = 8
+            local bigW = math.floor(size * PctMult(f) * 1.9)
+            local x0 = pad + bigW + 10
+            local colW = w - x0 - pad
+            f.pctText:SetPoint(L, f, L, pad * dir, 0)
+            f.pctText:SetWidth(bigW)
+            f.pctText:SetJustifyH(m and "LEFT" or "RIGHT")
+            f.name:SetPoint("TOP" .. L, f, "TOP" .. L, x0 * dir, -pad)
+            f.name:SetWidth(colW * 0.65)
+            f.healthText:SetPoint("TOP" .. R, f, "TOP" .. R, -pad * dir, -pad)
+            hb:SetSize(colW, hp)
+            hb:SetPoint("TOP" .. L, f, "TOP" .. L, x0 * dir, -(pad + rowH + 4))
+            pb:SetSize(colW, math.max(pw, 1))
+            pb:SetPoint("TOP", hb, "BOTTOM", 0, -4)
+            local inner = rowH + 4 + hp + (pw > 0 and 4 + pw or 0)
+            f:SetSize(w, pad * 2 + math.max(inner, size * PctMult(f) + 2))
+        else
+            -- shade: text inside a tall dark bar, class color on the edge, power strip under
+            local ew = 4
+            hb:SetSize(w, hp)
+            hb:SetPoint("TOP" .. L, f, "TOP" .. L, 0, 0)
+            pb:SetSize(w - ew, math.max(pw, 1))
+            pb:SetPoint("TOP" .. L, hb, "BOTTOM" .. L, ew * dir, 0)
+            f.edge:SetSize(ew, hp)
+            f.edge:SetPoint("TOP" .. L, hb, "TOP" .. L, 0, 0)
+            f.name:SetPoint(L, hb, L, (ew + 8) * dir, 0)
+            f.name:SetWidth(w * 0.55)
+            f.pctText:SetPoint(R, hb, R, -8 * dir, 0)
+            f.healthText:SetPoint(R, f.pctText, L, -6 * dir, 0)
+            f:SetSize(w, hp + pw)
+        end
+        if f.levelText then
+            f.levelText:SetPoint(L, f.name, R, 6 * dir, 0)
+            f.levelText:SetTextColor(unpack(DIM))
+        end
+        if f.statusIcons then f.statusIcons:SetPoint("RIGHT", f, "LEFT", -4, 0) end
+        if f.ilvlText then f.ilvlText:SetPoint("LEFT", hb, "RIGHT", 6, 0) end
+        f.healthText:SetTextColor(s == "shade" and 0.8 or DIM[1], s == "shade" and 0.8 or DIM[2], s == "shade" and 0.82 or DIM[3])
+        f.auraTop, f.auraBottom, f.auraSide = f, f, f
+    end
+    UpdateFrameTextures(f)
+    UpdateFrameFonts(f)
+end
+
+-- size, style and aura rows from the db
 local function ApplyFrameLayout(f)
     if not f or not f.key then return end
     local DB, key = JarUnitFramesDB, f.key
-    local w, hp, pw = DB[key .. "Width"], DB[key .. "Health"], DB[key .. "Power"]
     RunWhenSafe("layout" .. f:GetName(), function()
-        f.healthBar:SetSize(w, hp)
-        f.powerBar:SetSize(w, pw)
-        if key == "party" then
-            f:SetSize(w, 7 + hp + pw + 10)
-        else
-            f.powerBar:SetPoint("TOP", 0, -(hp + 2))
-            f:SetSize(w, hp + 2 + pw + ((key == "player" or key == "target") and 15 or 0))
-        end
+        -- f.healthBar:SetSize(w, hp)
+        -- f.powerBar:SetSize(w, pw)
+        ApplyStyle(f)
         PlaceAuraRow(f, f.buffRow, DB[key .. "BuffPos"], DB[key .. "BuffScale"])
         PlaceAuraRow(f, f.debuffRow, DB[key .. "DebuffPos"], DB[key .. "DebuffScale"])
         SetAuraRowShown(f.buffRow, DB[key .. "ShowBuffs"])
         SetAuraRowShown(f.debuffRow, DB[key .. "ShowDebuffs"])
     end)
+end
+
+-- colors. classic keeps the old pure red / yellow / green, the rest go softer
+local REACT = {
+    classic = { { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } },
+    soft = { { 0.83, 0.28, 0.25 }, { 0.95, 0.80, 0.25 }, { 0.30, 0.80, 0.35 } },
+}
+
+local function UnitColor(unit)
+    local isPlayer = UnitIsPlayer(unit)
+    if isPlayer then
+        local c = GetUnitClassColor(unit)
+        if c then return c.r, c.g, c.b, true end
+    end
+    local set = Style() == "classic" and REACT.classic or REACT.soft
+    local c
+    if isPlayer then
+        c = UnitIsEnemy("player", unit) and set[1] or set[3]
+    else
+        local reaction = UnitReaction(unit, "player")
+        if reaction and reaction <= 3 then
+            c = set[1]
+        elseif reaction and reaction >= 5 then
+            c = set[3]
+        else
+            c = set[2]
+        end
+    end
+    return c[1], c[2], c[3], false
+end
+
+local function PaintHealth(f, r, g, b, classed)
+    local s = Style()
+    if s == "classic" then
+        f.healthBar:SetStatusBarColor(r, g, b)
+        f.healthBar.bg:SetVertexColor(r * 0.3, g * 0.3, b * 0.3)
+        return
+    end
+    if s == "shade" then
+        f.healthBar:SetStatusBarColor(0.21, 0.22, 0.25)
+        f.healthBar.bg:SetVertexColor(0.36, 0.12, 0.14, 1)
+        f.edge:SetVertexColor(r, g, b)
+    else
+        f.healthBar:SetStatusBarColor(r, g, b)
+        if s == "hairline" then
+            f.healthBar.bg:SetVertexColor(1, 1, 1, 0.08)
+        else
+            f.healthBar.bg:SetVertexColor(0.15, 0.16, 0.18, 1)
+        end
+    end
+    if classed then
+        f.name:SetTextColor(r, g, b)
+    else
+        f.name:SetTextColor(0.92, 0.92, 0.94)
+    end
+end
+
+local function PaintPower(f, unit)
+    local c = PowerBarColor[UnitPowerType(unit)]
+    if not c then return end
+    f.powerBar:SetStatusBarColor(c.r, c.g, c.b)
+    f.powerHex = string.format("|cff%02x%02x%02x", c.r * 255, c.g * 255, c.b * 255)
+    local s = Style()
+    if s == "classic" then
+        f.powerBar.bg:SetVertexColor(c.r * 0.3, c.g * 0.3, c.b * 0.3)
+    elseif s == "hairline" then
+        f.powerBar.bg:SetVertexColor(1, 1, 1, 0.06)
+    else
+        f.powerBar.bg:SetVertexColor(0.11, 0.12, 0.14, 1)
+    end
+end
+
+-- what every frame shows. secrets go straight into the widgets, never compared
+local function FillUnit(f, unit, r, g, b)
+    StyleBits(f)
+    f.tallyUnit = unit
+    -- f.name:SetText(UnitName(unit))
+    local lvl = f.levelText and JarUnitFramesDB.showLevel and Style() ~= "classic" and UnitLevel(unit)
+    if lvl then
+        if not issecretvalue(lvl) and lvl <= 0 then lvl = "??" end
+        if MIRRORED[f.key] then
+            f.name:SetFormattedText(DIM_HEX .. "%s -|r %s", lvl, UnitName(unit))
+        else
+            f.name:SetFormattedText("%s " .. DIM_HEX .. "- %s|r", UnitName(unit), lvl)
+        end
+    else
+        f.name:SetText(UnitName(unit))
+    end
+    local health = UnitHealth(unit)
+    f.healthBar:SetMinMaxValues(0, UnitHealthMax(unit))
+    f.healthBar:SetValue(health)
+    f.healthText:SetText(BreakUpLargeNumbers(health))
+    if f.pctText:IsShown() then
+        f.pctText:SetFormattedText(f.pctFmt or "%.0f", UnitHealthPercent(unit, false, CurveConstants.ScaleTo100))
+    end
+    f.powerBar:SetMinMaxValues(0, UnitPowerMax(unit))
+    f.powerBar:SetValue(UnitPower(unit))
+    PaintPower(f, unit)
+    if f.tally:IsShown() then FillTally(f) end
+    if r then
+        PaintHealth(f, r, g, b, false)
+    else
+        PaintHealth(f, UnitColor(unit))
+    end
 end
 
 local function RefreshAuras(frame)
@@ -1536,301 +1893,57 @@ end
 -- Update player frame
 function UpdatePlayerFrame()
     if not playerFrame then return end
-    
-    -- Get player name (NOT secret for player unit)
-    local name = UnitName("player")
-    if name then
-        playerFrame.name:SetText(name)
-    end
-    
-    -- Update level if enabled
     if JarUnitFramesDB.showLevel then
         playerFrame.levelText:SetText(UnitLevel("player"))
     else
         playerFrame.levelText:SetText("")
     end
-    
-    -- Update status icons
-    if UnitAffectingCombat("player") then
-        playerFrame.combatIcon:Show()
-    else
-        playerFrame.combatIcon:Hide()
-    end
-    
-    if IsResting() then
-        playerFrame.restingIcon:Show()
-    else
-        playerFrame.restingIcon:Hide()
-    end
-    
-    -- Get health values (these are SECRET values)
-    local health = UnitHealth("player")  -- Secret value
-    local maxHealth = UnitHealthMax("player")  -- Secret value
-    
-    -- KEY: Pass secret values DIRECTLY to StatusBar:SetValue()
-    -- StatusBar:SetValue() accepts secret values even from tainted code!
-    playerFrame.healthBar:SetMinMaxValues(0, maxHealth)
-    playerFrame.healthBar:SetValue(health)
-    
-    -- For text display, we can use concatenation in UNTAINTED code
-    -- But tainted code cannot do math/comparison on secrets
-    -- Solution: Use StatusBar percentage display or just show bars
-    -- Show numeric values with comma separators
-    playerFrame.healthText:SetText(BreakUpLargeNumbers(health))
-    
-    -- Get power values (also secret) and color by type
-    local power = UnitPower("player")
-    local maxPower = UnitPowerMax("player")
-    local powerType = UnitPowerType("player")
-    
-    -- Pass directly to status bar
-    playerFrame.powerBar:SetMinMaxValues(0, maxPower)
-    playerFrame.powerBar:SetValue(power)
-    
-    -- Update power bar color based on power type
-    local powerColor = PowerBarColor[powerType]
-    if powerColor then
-        playerFrame.powerBar:SetStatusBarColor(powerColor.r, powerColor.g, powerColor.b)
-        playerFrame.powerBar.bg:SetVertexColor(powerColor.r * 0.3, powerColor.g * 0.3, powerColor.b * 0.3)
-    end
+    playerFrame.combatIcon:SetShown(UnitAffectingCombat("player"))
+    playerFrame.restingIcon:SetShown(IsResting())
+    FillUnit(playerFrame, "player")
 end
 
 -- Update target frame
 function UpdateTargetFrame()
     if not targetFrame then return end
-    
     -- unit watch does show/hide now
     if not UnitExists("target") then return end
-
-    -- name can be secret, pass it straight thru
-    targetFrame.name:SetText(UnitName("target"))
-    
-    -- Update level if enabled
     if JarUnitFramesDB.showLevel and UnitLevel("target") then
         targetFrame.levelText:SetText(UnitLevel("target"))
     else
         targetFrame.levelText:SetText("")
     end
-
-    -- Update item level display (only show cached value on retarget; fresh request fires separately)
-    if not (UnitExists("target") and UnitIsPlayer("target")) then
-        ShowIlvl(nil)
-    end
-    
-    -- Get health values (secret)
-    local health = UnitHealth("target")
-    local maxHealth = UnitHealthMax("target")
-    
-    -- Pass directly to status bar
-    targetFrame.healthBar:SetMinMaxValues(0, maxHealth)
-    targetFrame.healthBar:SetValue(health)
-    
-    -- Show numeric values with comma separators
-    targetFrame.healthText:SetText(BreakUpLargeNumbers(health))
-    
-    -- Get power values and color by power type
-    local power = UnitPower("target")
-    local maxPower = UnitPowerMax("target")
-    local powerType = UnitPowerType("target")
-    
-    targetFrame.powerBar:SetMinMaxValues(0, maxPower)
-    targetFrame.powerBar:SetValue(power)
-    
-    -- Color power bar by power type
-    local powerColor = PowerBarColor[powerType]
-    if powerColor then
-        targetFrame.powerBar:SetStatusBarColor(powerColor.r, powerColor.g, powerColor.b)
-        targetFrame.powerBar.bg:SetVertexColor(powerColor.r * 0.3, powerColor.g * 0.3, powerColor.b * 0.3)
-    end
-    
-    -- Color by class if player, otherwise by reaction
-    if UnitIsPlayer("target") then
-        local classColor = GetUnitClassColor("target")
-        if classColor then
-            targetFrame.healthBar:SetStatusBarColor(classColor.r, classColor.g, classColor.b)
-            targetFrame.healthBar:SetStatusBarDesaturated(false)
-            targetFrame.healthBar.bg:SetVertexColor(classColor.r * 0.3, classColor.g * 0.3, classColor.b * 0.3)
-        else
-            -- Fallback: Red if enemy, green if friendly
-            if UnitIsEnemy("player", "target") then
-                targetFrame.healthBar:SetStatusBarColor(1, 0, 0)
-                targetFrame.healthBar.bg:SetVertexColor(0.3, 0, 0)
-            else
-                targetFrame.healthBar:SetStatusBarColor(0, 1, 0)
-                targetFrame.healthBar.bg:SetVertexColor(0, 0.3, 0)
-            end
-        end
-    else
-        -- NPC coloring
-        local reaction = UnitReaction("target", "player")
-        if reaction and reaction <= 3 then
-            targetFrame.healthBar:SetStatusBarColor(1, 0, 0)
-        elseif reaction and reaction >= 5 then
-            targetFrame.healthBar:SetStatusBarColor(0, 1, 0)
-        else
-            targetFrame.healthBar:SetStatusBarColor(1, 1, 0)
-        end
-    end
+    -- cached ilvl only on retarget, a fresh request fires on its own
+    if not UnitIsPlayer("target") then ShowIlvl(nil) end
+    FillUnit(targetFrame, "target")
 end
 
 -- Update focus frame
 function UpdateFocusFrame()
     if not focusFrame then return end
-    
     if not UnitExists("focus") then return end
-
-    focusFrame.name:SetText(UnitName("focus"))
-    
-    -- Update level if enabled
     if JarUnitFramesDB.showLevel and UnitLevel("focus") then
         focusFrame.levelText:SetText(UnitLevel("focus"))
     else
         focusFrame.levelText:SetText("")
     end
-    
-    -- Get health values
-    local health = UnitHealth("focus")
-    local maxHealth = UnitHealthMax("focus")
-    
-    focusFrame.healthBar:SetMinMaxValues(0, maxHealth)
-    focusFrame.healthBar:SetValue(health)
-    focusFrame.healthText:SetText(BreakUpLargeNumbers(health))
-    
-    -- Get power values
-    local power = UnitPower("focus")
-    local maxPower = UnitPowerMax("focus")
-    local powerType = UnitPowerType("focus")
-    
-    focusFrame.powerBar:SetMinMaxValues(0, maxPower)
-    focusFrame.powerBar:SetValue(power)
-    
-    -- Color power bar
-    local powerColor = PowerBarColor[powerType]
-    if powerColor then
-        focusFrame.powerBar:SetStatusBarColor(powerColor.r, powerColor.g, powerColor.b)
-        focusFrame.powerBar.bg:SetVertexColor(powerColor.r * 0.3, powerColor.g * 0.3, powerColor.b * 0.3)
-    end
-    
-    -- Color health bar by class/reaction
-    if UnitIsPlayer("focus") then
-        local classColor = GetUnitClassColor("focus")
-        if classColor then
-            focusFrame.healthBar:SetStatusBarColor(classColor.r, classColor.g, classColor.b)
-            focusFrame.healthBar.bg:SetVertexColor(classColor.r * 0.3, classColor.g * 0.3, classColor.b * 0.3)
-        else
-            if UnitIsEnemy("player", "focus") then
-                focusFrame.healthBar:SetStatusBarColor(1, 0, 0)
-                focusFrame.healthBar.bg:SetVertexColor(0.3, 0, 0)
-            else
-                focusFrame.healthBar:SetStatusBarColor(0, 1, 0)
-                focusFrame.healthBar.bg:SetVertexColor(0, 0.3, 0)
-            end
-        end
-    else
-        local reaction = UnitReaction("focus", "player")
-        if reaction and reaction <= 3 then
-            focusFrame.healthBar:SetStatusBarColor(1, 0, 0)
-        elseif reaction and reaction >= 5 then
-            focusFrame.healthBar:SetStatusBarColor(0, 1, 0)
-        else
-            focusFrame.healthBar:SetStatusBarColor(1, 1, 0)
-        end
-    end
+    FillUnit(focusFrame, "focus")
 end
 
 -- Update target of target frame
 function UpdateTargetTargetFrame()
     if not targetTargetFrame then return end
-    
     -- unit watch handles visibility
     if not UnitExists("targettarget") then return end
-
-    targetTargetFrame.name:SetText(UnitName("targettarget"))
-    
-    -- Get health values
-    local health = UnitHealth("targettarget")
-    local maxHealth = UnitHealthMax("targettarget")
-    
-    targetTargetFrame.healthBar:SetMinMaxValues(0, maxHealth)
-    targetTargetFrame.healthBar:SetValue(health)
-    targetTargetFrame.healthText:SetText(BreakUpLargeNumbers(health))
-    
-    -- Get power values
-    local power = UnitPower("targettarget")
-    local maxPower = UnitPowerMax("targettarget")
-    local powerType = UnitPowerType("targettarget")
-    
-    targetTargetFrame.powerBar:SetMinMaxValues(0, maxPower)
-    targetTargetFrame.powerBar:SetValue(power)
-    
-    -- Color power bar
-    local powerColor = PowerBarColor[powerType]
-    if powerColor then
-        targetTargetFrame.powerBar:SetStatusBarColor(powerColor.r, powerColor.g, powerColor.b)
-        targetTargetFrame.powerBar.bg:SetVertexColor(powerColor.r * 0.3, powerColor.g * 0.3, powerColor.b * 0.3)
-    end
-    
-    -- Color health bar by class/reaction
-    if UnitIsPlayer("targettarget") then
-        local classColor = GetUnitClassColor("targettarget")
-        if classColor then
-            targetTargetFrame.healthBar:SetStatusBarColor(classColor.r, classColor.g, classColor.b)
-            targetTargetFrame.healthBar.bg:SetVertexColor(classColor.r * 0.3, classColor.g * 0.3, classColor.b * 0.3)
-        else
-            if UnitIsEnemy("player", "targettarget") then
-                targetTargetFrame.healthBar:SetStatusBarColor(1, 0, 0)
-                targetTargetFrame.healthBar.bg:SetVertexColor(0.3, 0, 0)
-            else
-                targetTargetFrame.healthBar:SetStatusBarColor(0, 1, 0)
-                targetTargetFrame.healthBar.bg:SetVertexColor(0, 0.3, 0)
-            end
-        end
-    else
-        local reaction = UnitReaction("targettarget", "player")
-        if reaction and reaction <= 3 then
-            targetTargetFrame.healthBar:SetStatusBarColor(1, 0, 0)
-        elseif reaction and reaction >= 5 then
-            targetTargetFrame.healthBar:SetStatusBarColor(0, 1, 0)
-        else
-            targetTargetFrame.healthBar:SetStatusBarColor(1, 1, 0)
-        end
-    end
+    FillUnit(targetTargetFrame, "targettarget")
 end
 
--- Update pet frame
+-- Update pet frame, always friendly green
 function UpdatePetFrame()
     if not petFrame then return end
-    
     if not UnitExists("pet") then return end
-
-    petFrame.name:SetText(UnitName("pet"))
-    
-    -- Get health values
-    local health = UnitHealth("pet")
-    local maxHealth = UnitHealthMax("pet")
-    
-    petFrame.healthBar:SetMinMaxValues(0, maxHealth)
-    petFrame.healthBar:SetValue(health)
-    petFrame.healthText:SetText(BreakUpLargeNumbers(health))
-    
-    -- Get power values
-    local power = UnitPower("pet")
-    local maxPower = UnitPowerMax("pet")
-    local powerType = UnitPowerType("pet")
-    
-    petFrame.powerBar:SetMinMaxValues(0, maxPower)
-    petFrame.powerBar:SetValue(power)
-    
-    -- Color power bar
-    local powerColor = PowerBarColor[powerType]
-    if powerColor then
-        petFrame.powerBar:SetStatusBarColor(powerColor.r, powerColor.g, powerColor.b)
-        petFrame.powerBar.bg:SetVertexColor(powerColor.r * 0.3, powerColor.g * 0.3, powerColor.b * 0.3)
-    end
-    
-    -- Color health bar (green for friendly pet)
-    petFrame.healthBar:SetStatusBarColor(0, 1, 0)
-    petFrame.healthBar.bg:SetVertexColor(0, 0.3, 0)
+    local c = Style() == "classic" and REACT.classic[3] or REACT.soft[3]
+    FillUnit(petFrame, "pet", c[1], c[2], c[3])
 end
 
 -- Reposition party frames based on width and padding settings
@@ -1859,18 +1972,8 @@ function RepositionPartyFrames()
         if partyFrames[i] then
             local f = partyFrames[i]
             
-            -- Update frame width
-            f:SetWidth(width)
-            
-            -- Update health bar width
-            if f.healthBar then
-                f.healthBar:SetWidth(width)
-            end
-            
-            -- Update power bar width
-            if f.powerBar then
-                f.powerBar:SetWidth(width)
-            end
+            -- width + bars come from the style now
+            ApplyFrameLayout(f)
             
             -- Position frames 2-4 below the previous frame with padding
             if i > 1 then
@@ -1884,69 +1987,10 @@ end
 function UpdatePartyFrame(partyNum)
     local frame = partyFrames[partyNum]
     if not frame then return end
-    
-    local unit = "party"..partyNum
-    
-    -- Check if party member exists (RegisterUnitWatch handles show/hide)
-    if not UnitExists(unit) then
-        return
-    end
-    
-    -- Update name
-    frame.name:SetText(UnitName(unit))
-    
-    -- Get health values (secret values)
-    local health = UnitHealth(unit)
-    local maxHealth = UnitHealthMax(unit)
-    
-    -- Pass directly to status bar
-    frame.healthBar:SetMinMaxValues(0, maxHealth)
-    frame.healthBar:SetValue(health)
-    
-    -- Show numeric values
-    frame.healthText:SetText(BreakUpLargeNumbers(health))
-    
-    -- Get power values
-    local power = UnitPower(unit)
-    local maxPower = UnitPowerMax(unit)
-    local powerType = UnitPowerType(unit)
-    
-    frame.powerBar:SetMinMaxValues(0, maxPower)
-    frame.powerBar:SetValue(power)
-    
-    -- Color power bar by power type
-    local powerColor = PowerBarColor[powerType]
-    if powerColor then
-        frame.powerBar:SetStatusBarColor(powerColor.r, powerColor.g, powerColor.b)
-        frame.powerBar.bg:SetVertexColor(powerColor.r * 0.3, powerColor.g * 0.3, powerColor.b * 0.3)
-    end
-    
-    -- Color by class if player
-    local colored = false
-    if UnitIsPlayer(unit) then
-        local classColor = GetUnitClassColor(unit)
-        if classColor then
-            frame.healthBar:SetStatusBarColor(classColor.r, classColor.g, classColor.b)
-            frame.healthBar:SetStatusBarDesaturated(false)
-            frame.healthBar.bg:SetVertexColor(classColor.r * 0.3, classColor.g * 0.3, classColor.b * 0.3)
-            colored = true
-        end
-    end
-    
-    -- If not colored by class, use reaction or default green
-    if not colored then
-        local reaction = UnitReaction(unit, "player")
-        if reaction and reaction <= 3 then
-            frame.healthBar:SetStatusBarColor(1, 0, 0)
-            frame.healthBar.bg:SetVertexColor(0.3, 0, 0)
-        elseif reaction and reaction >= 5 then
-            frame.healthBar:SetStatusBarColor(0, 1, 0)
-            frame.healthBar.bg:SetVertexColor(0, 0.3, 0)
-        else
-            frame.healthBar:SetStatusBarColor(1, 1, 0)
-            frame.healthBar.bg:SetVertexColor(0.3, 0.3, 0)
-        end
-    end
+    local unit = "party" .. partyNum
+    -- unit watch handles show/hide
+    if not UnitExists(unit) then return end
+    FillUnit(frame, unit)
 end
 
 -- Main update function, also polls ToT since it has no events
@@ -2170,17 +2214,12 @@ end
 -- Shared settings + config panel
 -------------------------------------------------------------------------------
 local function ApplyShared()
-    local alpha = ns.db.general.bgAlpha
-    local unlocked = ns.db.general.unlocked
+    -- shadow + bg alpha are per style now, ApplyStyle does them
     ForEachUnitFrame(function(f)
+        if f.key then ApplyFrameLayout(f) end
         UpdateFrameTextures(f)
         UpdateFrameFonts(f)
-        f.shadow:SetColorTexture(0, 0, 0, alpha)
-        f.powerBar.bg:SetAlpha(alpha)
-        if f.unlockBorder then
-            f.unlockBorder:SetShown(unlocked)
-            f.healthBar.bg:SetAlpha(alpha)
-        end
+        if f.unlockBorder then f.unlockBorder:SetShown(ns.db.general.unlocked) end
     end)
 end
 ns.OnShared(ApplyShared)
@@ -2205,6 +2244,24 @@ local function Pct(v) return string.format("%.0f%%", v * 100) end
 
 ns.RegisterPanel(40.1, "All Frames", function(b)
     local DB = JarUnitFramesDB
+
+    b:Header("Style")
+    b:Dropdown("Unit Frame Style", function()
+        for _, st in ipairs(STYLES) do
+            if st[2] == Style() then return st[1] end
+        end
+        return Style()
+    end, function(_, root)
+        for _, st in ipairs(STYLES) do
+            root:CreateRadio(st[1], function() return Style() == st[2] end, function()
+                DB.style = st[2]
+                ForEachUnitFrame(ApplyFrameLayout)
+                UpdateAllFrames()
+                b:Refresh()
+            end)
+        end
+    end)
+    b:Note("Hairline: no box, name and numbers over thin bars. Readout: big health percent on a glass card. Shade: dark bar, missing health shows red, class color on the edge. Classic: the old look. Bar heights are kept per style.")
 
     b:Header("Text")
     -- +/- 25% around the normal 12
@@ -2321,8 +2378,21 @@ for i, page in ipairs(PAGES) do
 
         b:Header("Size")
         Slider("Width", page.minW, page.maxW, 10, key .. "Width", nil, RoundTen)
-        Slider("Health Height", 10, 60, 1, key .. "Health")
-        Slider("Power Height", 5, 35, 1, key .. "Power")
+        -- Slider("Health Height", 10, 60, 1, key .. "Health")
+        -- Slider("Power Height", 5, 35, 1, key .. "Power")
+        -- heights belong to the current style
+        b:Slider("Health Height", 2, 60, 1,
+            function() return (Bars(key)) end,
+            function(v)
+                DB[(BarKeys(key))] = v
+                Relayout(key)
+            end)
+        b:Slider("Power Height  (0 hides it)", 0, 35, 1,
+            function() return select(2, Bars(key)) end,
+            function(v)
+                DB[select(2, BarKeys(key))] = v
+                Relayout(key)
+            end)
         if key == "party" then
             b:Slider("Space Between Frames", 0, 20, 1,
                 function() return DB.partyPadding or 5 end,
