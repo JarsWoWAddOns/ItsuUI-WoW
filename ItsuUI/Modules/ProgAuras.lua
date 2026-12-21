@@ -1329,6 +1329,42 @@ local function Import(str)
     return t
 end
 
+-- everything at once, groups + trackers. ids get new numbers on the way in
+-- so it adds to whats already here instead of clobbering it
+local function ExportAll()
+    return "PAALL1:" .. Serialize({ groups = CopyTable(DB.groups), elements = CopyTable(DB.elements) })
+end
+
+local function ImportAll(str)
+    local body = (str or ""):trim():match("^PAALL1:(.+)")
+    if not body then return nil end
+    local fn = loadstring("return " .. body)
+    if not fn then return nil end
+    setfenv(fn, {})
+    local ok, t = pcall(fn)
+    if not ok or type(t) ~= "table" or type(t.elements) ~= "table" then return nil end
+    local newGroup = {}
+    for _, g in ipairs(t.groups or {}) do
+        newGroup[g.id] = DB.nextGroupId
+        g.id = DB.nextGroupId
+        DB.nextGroupId = DB.nextGroupId + 1
+        MergeDefaults(g, DEFAULT_GROUP)
+        DB.groups[#DB.groups + 1] = g
+    end
+    local first
+    for _, el in ipairs(t.elements) do
+        el.id = DB.nextId
+        DB.nextId = DB.nextId + 1
+        el.groupId = el.groupId and newGroup[el.groupId]
+        Fix(el)
+        if el.barTexture and not ns.LSM:IsValid("statusbar", el.barTexture) then el.barTexture = nil end
+        DB.elements[#DB.elements + 1] = el
+        first = first or el
+    end
+    SetupAll()
+    return first, #(t.groups or {}), #t.elements
+end
+
 -------------------------------------------------------------------------------
 -- the window lives in ProgAuras/Window.lua, this is what it gets
 -------------------------------------------------------------------------------
@@ -1342,6 +1378,7 @@ pa.SpellName, pa.SpellIcon, pa.IconFor = SpellName, SpellIcon, IconFor
 pa.Changed, pa.SetupAll, pa.LayoutGroups = Changed, SetupAll, LayoutGroups
 pa.ResetState, pa.Drop = ResetState, Drop
 pa.Export, pa.Import = Export, Import
+pa.ExportAll, pa.ImportAll = ExportAll, ImportAll
 pa.CanUseContainer = CanUseContainer
 ns.ProgAurasWindow(pa)
 

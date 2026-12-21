@@ -1,7 +1,7 @@
 -- Itsu:UI controller mode, started from JarStick. edit it here
 -- JarStick book: spellbook and talents on the pad, out of combat only
 -- Spells: X picks a spell up, then press the pad button you want it on (L2/R2/Select for pages,
--- L1/R1 for the spare grids). Talents: loadouts, two-way choices, and the trees as a grid.
+-- L1/R1 for the spare grids, the jump stick click for who it casts at). Talents: loadouts, two-way choices, and the trees as a grid.
 -- Keys come in through the Interact.lua handler (JarStickUIKey), the cursor and legend are shared.
 
 local _, jf = ...
@@ -37,7 +37,7 @@ local CLEAR = {} -- the "clear slot" tile
 local book, main, banner, body, foot
 local tabFrames = {}
 local state = { sec = "spells", tab = { spells = 2, talents = 2 }, cur = {}, top = {}, unplaced = false }
-local place -- { clearing, grid = { side, idx } } while placing
+local place -- { clearing, grid = { side, idx }, aim } while placing
 local lastGrid
 
 local function Glyph(key)
@@ -732,8 +732,40 @@ local function PlacePage()
     return ns.CurPage(), ns.CurRow()
 end
 
+-- who it casts at (target modes in BarMode.lua). spells only, items and macros go down as they are
+local function CarriedSpell()
+    local kind, a, _, c = GetCursorInfo()
+    if kind == "spell" then return jf.Aim.BaseSpell(c or a) end
+end
+
+-- the stick click that jumps, the other one is mouse mode
+local function AimStick()
+    return ns.db.mouseStick == "L3" and "PADRSTICK" or "PADLSTICK"
+end
+
+local function CycleAim()
+    if place.clearing or not CarriedSpell() then return end
+    place.aim = jf.Aim.Next(place.aim)
+end
+
+local function PaintAims()
+    local on = not place.clearing and CarriedSpell() ~= nil
+    banner:SetHeight(on and 120 or 80)
+    banner.aims:SetShown(on)
+    if not on then return end
+    banner.aims.glyph:SetText(Glyph(AimStick()))
+    for i, a in ipairs(jf.Aim.MODES) do
+        local c, lit = banner.aims[i], a.key == place.aim
+        c.fill:SetVertexColor(1, lit and 0.55 or 1, lit and 0 or 1, lit and 0.22 or 0.06)
+        c.line:SetVertexColor(1, lit and 0.67 or 1, lit and 0.31 or 1, lit and 0.9 or 0.12)
+        c.text:SetTextColor(unpack(lit and PALETTE.text or PALETTE.textDim))
+        c:SetWidth(c.text:GetStringWidth() + (a.color and 36 or 20))
+    end
+end
+
 local function UpdateBanner()
     if not place then return end
+    PaintAims()
     local name, icon
     if place.clearing then
         name, icon = "Clearing a slot", nil
@@ -759,6 +791,7 @@ local function EndPlace(cancel)
     if not place then return end
     if cancel and not place.clearing then ClearCursor() end
     place = nil
+    ClearOverrideBindings(banner)
     ns.SetPlaceMode(nil)
     banner:Hide()
     main:Show()
@@ -768,6 +801,10 @@ end
 
 local function StartPlace(clearing)
     place = { clearing = clearing }
+    -- borrow the jump stick, L2/R2 can be held for the other rows
+    for _, mod in ipairs({ "", "SHIFT-", "CTRL-" }) do
+        SetOverrideBindingClick(banner, true, mod .. AimStick(), "JarStickUIKey", AimStick())
+    end
     main:Hide()
     banner:Show()
     ns.Highlight(nil)
@@ -779,11 +816,24 @@ end
 local function Drop(btn)
     local slot = btn and btn:GetAttribute("action")
     if not slot then return end
+    local old, oldID = jf.Aim.SlotSpell(slot)
+    local oldAim = jf.Aim.Get(slot)
     if place.clearing then
+        jf.Aim.Set(slot, old, nil)
         PickupAction(slot)
         ClearCursor()
         Err("Slot cleared")
         EndPlace()
+        return
+    end
+    local spell, id = CarriedSpell()
+    -- whatever gets bumped takes its setting along
+    if old ~= spell then jf.Aim.Set(slot, old, nil) end
+    jf.Aim.Set(slot, spell, place.aim)
+    if spell and oldID == id then
+        -- already there, only who it casts at changes
+        Err("Slot updated")
+        EndPlace(true)
         return
     end
     PlaceAction(slot)
@@ -791,7 +841,9 @@ local function Drop(btn)
     C_Timer.After(0.05, function()
         if not place then return end
         if GetCursorInfo() then
+            place.aim = oldAim
             UpdateBanner()
+            ns.RefreshLegend()
         else
             EndPlace()
         end
@@ -832,6 +884,8 @@ local function PlaceKey(key)
             EndPlace(true)
             return
         end
+    elseif key == AimStick() then
+        CycleAim()
     elseif place.grid then
         GridKey(key)
     elseif ns.BAR_INDEX[key] then
@@ -1088,6 +1142,7 @@ ns.BookLegend = function()
     if place and place.grid then
         return { Glyph("PAD3") .. " Drop here", nav .. " Move", Glyph("PADLSHOULDER") .. Glyph("PADRSHOULDER") .. " Grid", E("PADFORWARD", "Back") }
     elseif place then
+        -- the cast at stick is on the banner itself
         return { Glyph("PAD1") .. Glyph("PAD2") .. Glyph("PAD3") .. Glyph("PAD4") .. " Place",
             Glyph("PADDUP") .. Glyph("PADDRIGHT") .. " Bar", Glyph("PADLTRIGGER") .. Glyph("PADRTRIGGER") .. " Hold for 5-12",
             Glyph("PADLSHOULDER") .. Glyph("PADRSHOULDER") .. " Grids", E("PADFORWARD", "Cancel") }
@@ -1222,13 +1277,41 @@ local function Build()
     banner.glassLine:SetVertexColor(1, 0.67, 0.31, 0.85)
     banner.icon = banner:CreateTexture(nil, "ARTWORK")
     banner.icon:SetSize(48, 48)
-    banner.icon:SetPoint("LEFT", 16, 0)
+    banner.icon:SetPoint("TOPLEFT", 16, -16)
     banner.title = Text(banner, "GameFontNormalHuge", unpack(PALETTE.text))
     banner.title:SetPoint("TOPLEFT", banner.icon, "TOPRIGHT", 14, 0)
     banner.how = Text(banner, "GameFontHighlight", unpack(PALETTE.textDim))
     banner.how:SetPoint("TOPLEFT", banner.title, "BOTTOMLEFT", 0, -4)
     banner.how:SetWidth(440)
     banner.how:SetJustifyH("LEFT")
+    -- cast at chips, the stick click walks them
+    local aims = CreateFrame("Frame", nil, banner)
+    aims:SetPoint("BOTTOMLEFT", 16, 12)
+    aims:SetSize(508, 24)
+    aims.glyph = Text(aims, "GameFontHighlight")
+    aims.glyph:SetPoint("LEFT")
+    local prev = aims.glyph
+    for i, a in ipairs(jf.Aim.MODES) do
+        local c = CreateFrame("Frame", nil, aims)
+        c:SetHeight(24)
+        c:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+        c.fill = jf.Shape(c, "pill", "BACKGROUND")
+        c.fill:SetAllPoints()
+        c.line = jf.Shape(c, "pillline", "BORDER")
+        c.line:SetAllPoints()
+        c.text = Text(c, "GameFontHighlightSmall")
+        c.text:SetPoint("RIGHT", -10, 0)
+        c.text:SetText(a.label)
+        if a.color then
+            -- same color the button border gets
+            local dot = jf.Shape(c, "circle", "ARTWORK", unpack(a.color))
+            dot:SetSize(10, 10)
+            dot:SetPoint("LEFT", 10, 0)
+        end
+        aims[i] = c
+        prev = c
+    end
+    banner.aims = aims
     banner:Hide()
     -- page under the triggers can change any frame, keep the text honest
     local lastPage

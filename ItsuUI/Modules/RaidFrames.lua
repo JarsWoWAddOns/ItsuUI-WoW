@@ -20,9 +20,13 @@ local DEFAULTS = {
     classColors = true,
     roleIcon = true,
     itsuTexture = false,
-    nameAnchor = "CENTER",
+    nameSpot = "MIDDLE",    -- TOP, MIDDLE, BOTTOM
+    nameJustify = "CENTER",
+    nameLimit = false,
+    nameLetters = 4,
     nameSize = 10,
     nameOutline = "",
+    pct = true,
     pctSize = 10,
     pctOutline = false,
     perRow = 5,
@@ -74,6 +78,11 @@ end
 
 ns.db.raid = ns.db.raid or {}
 local DB = ns.db.raid
+-- name position used to be one corner setting, split it in two
+if DB.nameAnchor then
+    local v, h = DB.nameAnchor:match("^(%a+)_(%a+)$")
+    DB.nameSpot, DB.nameJustify, DB.nameAnchor = v or "MIDDLE", h or "CENTER", nil
+end
 Fill(DB, DEFAULTS)
 -- old default was 30, way past what fits so the slider looked dead
 if DB.hotSpacing > 20 then DB.hotSpacing = 4 end
@@ -83,7 +92,9 @@ ns.char.raid = ns.char.raid or {}
 local CDB = ns.char.raid
 CDB.hots = CDB.hots or {}
 for s = 1, 4 do
-    CDB.hots[s] = CDB.hots[s] or { spells = {}, mine = true }
+    CDB.hots[s] = CDB.hots[s] or { spells = {} }
+    -- always my own casts now
+    CDB.hots[s].mine = nil
 end
 
 -- unit frames asks this before drawing its own party
@@ -92,51 +103,116 @@ function ns.RaidOwnsParty()
 end
 
 -------------------------------------------------------------------------------
--- Spell lists for the hot slot picker. these are the buff IDs, not the cast IDs
+-- Spell lists for the hot slot picker. buff (aura) IDs, not cast IDs.
+-- anything your class casts that leaves a buff on you or a group member. the
+-- containers match these by ID even while secret, so no whitelist needed.
+-- checked against the 12.1.7 game data. no procs, passives, forms, or hidden
+-- auras (windfury / flametongue imbues never show)
 -------------------------------------------------------------------------------
 local CLASS_HOTS = {
-    EVOKER = {
-        { 355941, "Preservation" }, { 363502, "Preservation" }, { 364343, "Preservation" },
-        { 366155, "Preservation" }, { 367364, "Preservation" }, { 373267, "Preservation" },
-        { 376788, "Preservation" },
-        { 360827, "Augmentation" }, { 395152, "Augmentation" }, { 410089, "Augmentation" },
-        { 410263, "Augmentation" }, { 410686, "Augmentation" }, { 413984, "Augmentation" },
+    PRIEST = {
+        { 17, "All specs" }, { 10060, "All specs" }, { 121557, "All specs" }, { 111759, "All specs" },
+        { 21562, "Raid buff" }, { 19236, "Self" }, { 586, "Self" },
+        { 194384, "Disc" }, { 33206, "Disc" }, { 81782, "Disc" }, { 1253593, "Disc" },
+        { 1300008, "Unfolding Vision" }, { 1300009, "Unfolding Vision" }, { 1246768, "Assured Safety" },
+        { 421453, "Disc, self" }, { 472433, "Disc, self" },
+        { 139, "Holy" }, { 41635, "Holy" }, { 77489, "Holy" }, { 47788, "Holy" }, { 64844, "Holy" },
+        { 200183, "Holy, self" }, { 453112, "Archon, self" },
+        { 47585, "Shadow, self" }, { 15286, "Shadow, self" }, { 194249, "Shadow, self" },
     },
     DRUID = {
-        { 774, "Resto" }, { 8936, "Resto" }, { 33763, "Resto" }, { 48438, "Resto" }, { 155777, "Resto" },
-    },
-    PRIEST = {
-        { 17, "Disc" }, { 194384, "Disc" }, { 1253593, "Disc" },
-        { 139, "Holy" }, { 41635, "Holy" }, { 77489, "Holy" },
-    },
-    MONK = {
-        { 115175, "Mistweaver" }, { 119611, "Mistweaver" }, { 124682, "Mistweaver" }, { 450769, "Mistweaver" },
+        { 774, "All specs" }, { 8936, "All specs" }, { 106898, "All specs" }, { 1126, "Raid buff" },
+        { 305497, "PvP" }, { 22812, "Self" }, { 1850, "Self" }, { 252216, "Self" },
+        { 155777, "Resto" }, { 33763, "Resto" }, { 48438, "Resto" }, { 102342, "Resto" }, { 29166, "Resto" },
+        { 1236573, "Resto" }, { 474750, "Resto" }, { 474754, "Resto, self" }, { 132158, "Resto, self" },
+        { 117679, "Resto, self" },
+        { 5217, "Feral, self" }, { 102543, "Feral, self" }, { 61336, "Feral/Guardian, self" },
+        { 192081, "Guardian, self" }, { 22842, "Guardian, self" }, { 50334, "Guardian, self" },
+        { 102558, "Guardian, self" }, { 204066, "Guardian, self" }, { 155835, "Guardian, self" },
     },
     SHAMAN = {
-        { 974, "Resto" }, { 383648, "Resto" }, { 61295, "Resto" }, { 207400, "Resto" },
-        { 382024, "Resto" }, { 444490, "Resto" },
-        { 319773, "Imbue" }, { 319778, "Imbue" }, { 382021, "Imbue" }, { 382022, "Imbue" },
-        { 457496, "Imbue" }, { 457481, "Imbue" }, { 462757, "Imbue" }, { 462742, "Imbue" },
+        { 974, "All specs" }, { 546, "All specs" }, { 2825, "All specs" }, { 32182, "All specs" },
+        { 462854, "Raid buff" }, { 192082, "Totem" }, { 383018, "Totem" }, { 383020, "Totem" },
+        { 207498, "Totem" }, { 192106, "Self" }, { 108271, "Self" }, { 79206, "Self" }, { 58875, "Self" },
+        { 378081, "Self" }, { 108281, "Self" }, { 443454, "Farseer, self" },
+        { 61295, "Resto" }, { 383648, "Resto, self" }, { 382024, "Resto" }, { 207400, "Resto" },
+        { 444490, "Resto" }, { 382022, "Resto, imbue" }, { 325174, "Resto, totem" }, { 52127, "Resto, self" }, { 73685, "Resto, self" },
+        { 114052, "Resto, self" },
+        { 327942, "Enhance, totem" }, { 114051, "Enhance, self" }, { 466772, "Enhance, self" },
+        { 1219480, "Elemental, self" }, { 191634, "Elemental, self" }, { 210714, "Elemental, self" },
+    },
+    MONK = {
+        { 115175, "All specs" }, { 116841, "All specs" }, { 120954, "Self" }, { 122783, "Self" },
+        { 198533, "Mistweaver, statue" }, { 119611, "Mistweaver" }, { 124682, "Mistweaver" },
+        { 325209, "Mistweaver" }, { 116849, "Mistweaver" }, { 450769, "Master of Harmony" },
+        { 1292922, "Master of Harmony" }, { 116680, "Mistweaver, self" },
+        { 322507, "Brewmaster, self" }, { 1241059, "Brewmaster, self" },
+        { 125174, "Windwalker, self" }, { 1249625, "Windwalker, self" },
     },
     PALADIN = {
-        { 53563, "Holy" }, { 156322, "Holy" }, { 156910, "Holy" }, { 1244893, "Holy" }, { 200025, "Holy" },
+        { 1022, "All specs" }, { 6940, "All specs" }, { 1044, "All specs" },
+        { 465, "Aura" }, { 32223, "Aura" }, { 317920, "Aura" }, { 183435, "Aura" },
+        { 642, "Self" }, { 221883, "Self" }, { 31884, "Self" },
+        { 53563, "Holy" }, { 156910, "Holy" }, { 200025, "Holy" }, { 1244893, "Holy" },
+        { 156322, "Herald of the Sun" }, { 431381, "Herald of the Sun" }, { 200654, "Holy" },
+        { 432496, "Lightsmith" }, { 432502, "Lightsmith" }, { 31821, "Holy" },
+        { 210294, "Holy, self" }, { 414273, "Holy, self" }, { 216331, "Holy, self" }, { 498, "Holy, self" },
+        { 204018, "Protection" }, { 31850, "Prot, self" }, { 86659, "Prot, self" }, { 389539, "Prot, self" },
+        { 132403, "Prot, self" },
+        { 403876, "Ret, self" }, { 184662, "Ret, self" }, { 205191, "Ret, self" }, { 231895, "Ret, self" },
+    },
+    EVOKER = {
+        { 409895, "All specs" }, { 369459, "All specs" }, { 374227, "All specs" }, { 390386, "All specs" },
+        { 381748, "Raid buff" }, { 406789, "All specs" },
+        { 363916, "Self" }, { 374348, "Self" }, { 374349, "Self, HoT" }, { 370553, "Self" }, { 358267, "Self" },
+        { 406732, "Self" },
+        { 355941, "Preservation" }, { 376788, "Preservation, echo" }, { 363502, "Preservation" },
+        { 364343, "Preservation" }, { 366155, "Preservation" }, { 367364, "Preservation, echo" },
+        { 373267, "Preservation" }, { 357170, "Preservation" }, { 373862, "Preservation" },
+        { 370537, "Preservation, self" },
+        { 375087, "Devastation, self" },
+        { 360827, "Augmentation" }, { 395152, "Augmentation" }, { 395296, "Augmentation, self" },
+        { 410089, "Augmentation" }, { 413984, "Augmentation" }, { 410263, "Augmentation" },
+        { 410686, "Augmentation" }, { 404977, "Augmentation, self" },
+    },
+    WARRIOR = {
+        { 6673, "Raid buff" }, { 97463, "All specs" }, { 147833, "All specs" }, { 1244091, "Arms/Fury" },
+        { 23920, "Self" }, { 18499, "Self" }, { 384100, "Self" }, { 107574, "Self" },
+        { 118038, "Arms, self" }, { 1277297, "Arms, self" }, { 227847, "Arms/Fury, self" },
+        { 1719, "Fury, self" }, { 184364, "Fury, self" },
+        { 871, "Prot, self" }, { 12975, "Prot, self" }, { 132404, "Prot, self" }, { 190456, "Prot, self" },
+    },
+    DEATHKNIGHT = {
+        { 145629, "All specs" }, { 48707, "Self" }, { 48792, "Self" }, { 49039, "Self" }, { 48265, "Self" },
+        { 212552, "Self" },
+        { 55233, "Blood, self" }, { 81256, "Blood, self" }, { 1263569, "Blood, self" },
+        { 51271, "Frost, self" }, { 1249658, "Frost, self" }, { 196770, "Frost, self" },
+    },
+    DEMONHUNTER = {
+        { 209426, "All specs" }, { 212800, "Self" }, { 162264, "Havoc, self" }, { 1217607, "Devourer, self" },
+        { 203819, "Vengeance, self" }, { 187827, "Vengeance, self" },
+    },
+    HUNTER = {
+        { 53480, "All specs" }, { 34477, "All specs" }, { 35079, "Redirecting" }, { 466904, "Marksmanship" },
+        { 186265, "Self" }, { 264735, "Self" },
+        { 288613, "Marksmanship, self" }, { 19574, "Beast Mastery, self" }, { 1250646, "Survival, self" },
     },
     ROGUE = {
-        { 2823, "Poison" }, { 8679, "Poison" }, { 3408, "Poison" }, { 5761, "Poison" },
-        { 315584, "Poison" }, { 381637, "Poison" }, { 381664, "Poison" },
+        { 57934, "All specs" }, { 59628, "Redirecting" }, { 115834, "All specs" },
+        { 5277, "Self" }, { 31224, "Self" }, { 1966, "Self" }, { 185311, "Self" }, { 11327, "Self" },
+        { 13750, "Outlaw, self" }, { 121471, "Subtlety, self" }, { 185313, "Subtlety, self" },
+        { 2823, "Poison" }, { 8679, "Poison" }, { 315584, "Poison" }, { 381664, "Poison" },
+        { 3408, "Poison" }, { 5761, "Poison" }, { 381637, "Poison" },
     },
-}
-
--- sated / deserter / skyriding are gone from this list, the slots only look at buffs
-local ANY_HOTS = {
-    { 1459, "Raid buff" }, { 6673, "Raid buff" }, { 21562, "Raid buff" }, { 369459, "Raid buff" },
-    { 462854, "Raid buff" }, { 474754, "Raid buff" }, { 1126, "Raid buff" },
-    { 381732, "Bronze" }, { 381741, "Bronze" }, { 381746, "Bronze" }, { 381748, "Bronze" },
-    { 381749, "Bronze" }, { 381750, "Bronze" }, { 381751, "Bronze" }, { 381752, "Bronze" },
-    { 381753, "Bronze" }, { 381754, "Bronze" }, { 381756, "Bronze" }, { 381757, "Bronze" },
-    { 381758, "Bronze" },
-    { 433568, "Self buff" }, { 433583, "Self buff" },
-    { 205473, "Resource" }, { 260286, "Resource" },
+    MAGE = {
+        { 1459, "Raid buff" }, { 80353, "All specs" }, { 414664, "All specs" },
+        { 45438, "Self" }, { 414658, "Self" }, { 342246, "Self" }, { 55342, "Self" }, { 110960, "Self" },
+        { 235450, "Arcane, self" }, { 365362, "Arcane, self" }, { 235313, "Fire, self" }, { 190319, "Fire, self" },
+        { 11426, "Frost, self" },
+    },
+    WARLOCK = {
+        { 20707, "All specs" }, { 104773, "Self" }, { 108416, "Self" }, { 111400, "Self" },
+    },
 }
 
 local function SpellLabel(id, tag)
@@ -144,21 +220,30 @@ local function SpellLabel(id, tag)
     return tag and (name .. "  (" .. tag .. ")") or name
 end
 
--- class list, then the shared one, then any typed in IDs so they can be unticked
+-- just this class, nothing else can be tracked in combat
 local function PickList()
     local _, cls = UnitClass("player")
-    local list, seen = {}, {}
-    local function Add(id, tag)
-        if seen[id] then return end
-        seen[id] = true
-        list[#list + 1] = { id = id, name = SpellLabel(id, tag) }
-    end
-    for _, e in ipairs(CLASS_HOTS[cls] or {}) do Add(e[1], e[2]) end
-    for _, e in ipairs(ANY_HOTS) do Add(e[1], e[2]) end
-    for s = 1, 4 do
-        for _, id in ipairs(CDB.hots[s].spells) do Add(id, "by ID") end
+    local list = {}
+    for _, e in ipairs(CLASS_HOTS[cls] or {}) do
+        -- skip IDs the game doesnt know, a patch can pull a spell
+        if C_Spell.GetSpellName(e[1]) then
+            list[#list + 1] = { id = e[1], name = SpellLabel(e[1], e[2]) }
+        end
     end
     return list
+end
+
+-- drop anything saved that isnt on the list anymore (shared buffs, typed in IDs)
+do
+    local ok = {}
+    for _, e in ipairs(PickList()) do ok[e.id] = true end
+    for s = 1, 4 do
+        local keep = {}
+        for _, id in ipairs(CDB.hots[s].spells) do
+            if ok[id] then keep[#keep + 1] = id end
+        end
+        CDB.hots[s].spells = keep
+    end
 end
 
 local function Has(list, id)
@@ -240,23 +325,33 @@ local function ColorEdges(e, r, g, b, a)
     for _, t in pairs(e) do t:SetColorTexture(r, g, b, a) end
 end
 
-local function NameAnchor(fs, anchor)
+local function NameAnchor(fs)
+    local v, h = DB.nameSpot, DB.nameJustify
+    -- room for the role icon, and for the % when the name sits right on it
+    local l, r = DB.roleIcon and 16 or 2, 2
+    if h == "RIGHT" and v == "MIDDLE" and DB.pct then r = math.ceil(DB.pctSize * 2.8) + 4 end
+    -- short names get a true center, full ones need the width
+    if h == "CENTER" and DB.nameLimit then r = l end
+    local p = v == "MIDDLE" and "" or v
+    local y = v == "TOP" and -2 or v == "BOTTOM" and 2 or 0
     fs:ClearAllPoints()
-    if anchor == "TOP_LEFT" or anchor == "TOP_RIGHT" then
-        fs:SetPoint("TOPLEFT", 16, -2)
-        fs:SetPoint("TOPRIGHT", -2, -2)
-        fs:SetJustifyH(anchor == "TOP_LEFT" and "LEFT" or "RIGHT")
-        fs:SetJustifyV("TOP")
-    elseif anchor == "BOTTOM_LEFT" or anchor == "BOTTOM_RIGHT" then
-        fs:SetPoint("BOTTOMLEFT", 16, 2)
-        fs:SetPoint("BOTTOMRIGHT", -2, 2)
-        fs:SetJustifyH(anchor == "BOTTOM_LEFT" and "LEFT" or "RIGHT")
-        fs:SetJustifyV("BOTTOM")
+    fs:SetPoint(p .. "LEFT", l, y)
+    fs:SetPoint(p .. "RIGHT", -r, y)
+    fs:SetJustifyH(h)
+    fs:SetJustifyV(v)
+end
+
+-- first few letters, boss names stay whole
+local function SetName(f, name)
+    local n = DB.nameLimit and f.kind ~= "boss" and DB.nameLetters
+    if not n then
+        f.name:SetText(name)
+    elseif issecret(name) then
+        -- cant cut a secret in lua, the format can
+        f.name:SetFormattedText("%." .. n .. "s", name)
     else
-        fs:SetPoint("LEFT", 16, 0)
-        fs:SetPoint("RIGHT", -2, 0)
-        fs:SetJustifyH("CENTER")
-        fs:SetJustifyV("MIDDLE")
+        -- by letter not byte, accents are 2+ bytes
+        f.name:SetText(name and name:match("^" .. ("[%z\1-\127\194-\244][\128-\191]*"):rep(n)) or name)
     end
 end
 
@@ -276,8 +371,11 @@ local function PlaceHot(f, s, region)
     region:SetPoint("CENTER", f, "CENTER", x, 0)
 end
 
-local function HotFilter(s)
-    return CDB.hots[s].mine and "HELPFUL|PLAYER" or "HELPFUL"
+-- local function HotFilter(s)
+--     return CDB.hots[s].mine and "HELPFUL|PLAYER" or "HELPFUL"
+-- end
+local function HotFilter()
+    return "HELPFUL|PLAYER"
 end
 
 local function HotSet(s)
@@ -338,12 +436,13 @@ local function StyleIcon(btn, size)
     btn:SetApplicationCount(count, {})
 end
 
-local BORDER_COLORS, GLOW_COLORS
+local BORDER_COLORS
 
--- frame sized, the edges (and a faint glow) take the debuff type color
+-- frame sized, the edges (and a faint glow) take the debuff type color.
+-- types not in our map (bleed, none) keep blizzards color at full alpha, that was
+-- the whole frame going solid red / green. the glow's own alpha caps it now
 local function StyleBorder(f, btn, glow)
     BORDER_COLORS = BORDER_COLORS or ColorMap(1)
-    GLOW_COLORS = GLOW_COLORS or ColorMap(0.15)
     local style = Enum.CustomAuraButtonDispelTypeTextureStyle.PreserveAsset
     btn:SetAllPoints(f)
     btn:EnableMouse(false)
@@ -359,7 +458,8 @@ local function StyleBorder(f, btn, glow)
         local tex = btn:CreateTexture(nil, "ARTWORK")
         tex:SetAllPoints()
         tex:SetColorTexture(1, 1, 1, 1)
-        btn:AddDispelTypeTexture(tex, { style = style, showWhenHarmful = true, customDispelColorMap = GLOW_COLORS })
+        tex:SetAlpha(0.15)
+        btn:AddDispelTypeTexture(tex, { style = style, showWhenHarmful = true, customDispelColorMap = BORDER_COLORS })
     end
 end
 
@@ -380,7 +480,7 @@ local function Sig(f)
         t[#t + 1] = table.concat({ tostring(c.on), c.pos, c.count, c.filter, c.size }, ",")
     end
     for s = 1, 4 do
-        t[#t + 1] = tostring(CDB.hots[s].mine) .. ":" .. table.concat(CDB.hots[s].spells, ",")
+        t[#t + 1] = table.concat(CDB.hots[s].spells, ",")
     end
     return table.concat(t, ";")
 end
@@ -420,7 +520,7 @@ local function BuildAuras(f, boss)
     if boss then return end
     f.hots = {}
     for s = 1, 4 do
-        f.hots[s] = sb:AddAuraSlot("hot" .. s, HotFilter(s), {
+        f.hots[s] = sb:AddAuraSlot("hot" .. s, HotFilter(), {
             candidateFilters = { includeSpellIDs = HotSet(s) },
             initializeFrame = function(btn)
                 StyleIcon(btn, DB.hotSize)
@@ -453,7 +553,7 @@ local function ApplyAuras(f)
     if not f.hots then return end
     for s = 1, 4 do
         local key = "hot" .. s
-        f.slotBox:SetAuraSlotFilterString(key, HotFilter(s))
+        f.slotBox:SetAuraSlotFilterString(key, HotFilter())
         f.slotBox:SetAuraSlotCandidateFilters(key, { includeSpellIDs = HotSet(s) })
         f.slotBox:SetAuraSlotEnabled(key, #CDB.hots[s].spells > 0)
         PlaceHot(f, s, f.hots[s])
@@ -514,7 +614,8 @@ end
 local function Refresh(f)
     local unit = f.unit
     if not unit or not UnitExists(unit) then return end
-    f.name:SetText(UnitName(unit))
+    -- f.name:SetText(UnitName(unit))
+    SetName(f, (UnitName(unit)))
     Health(f)
     Color(f, ClassOf(unit))
     Role(f, RoleOf(unit))
@@ -532,8 +633,9 @@ local function Style(f)
     local font = ns.GetFont()
     f.name:SetFont(font, DB.nameSize, DB.nameOutline)
     f.pct:SetFont(font, DB.pctSize, DB.pctOutline and "OUTLINE" or "")
-    NameAnchor(f.name, DB.nameAnchor)
+    NameAnchor(f.name)
     f.name:SetShown(DB.names)
+    f.pct:SetShown(DB.pct)
 end
 
 local UNIT_EVENTS = { "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_CONNECTION", "UNIT_NAME_UPDATE", "UNIT_THREAT_SITUATION_UPDATE" }
@@ -807,7 +909,7 @@ local function FakeFill(f, i, n)
     local cls = TEST_CLASSES[(i * 7) % #TEST_CLASSES + 1]
     local role = (i <= 2 and "TANK") or (i <= 2 + math.ceil(n / 5) and "HEALER") or "DAMAGER"
     local hp = 20 + (i * 37) % 81
-    f.name:SetText("Raider " .. i)
+    SetName(f, "Raider " .. i)
     f.hp:SetMinMaxValues(0, 100)
     f.hp:SetValue(hp)
     f.pct:SetText(hp .. "%")
@@ -1051,11 +1153,14 @@ ns.RegisterPanel(45.1, "Frames", function(b)
     b:Check("Class colors", Opt("classColors", Restyle))
     b:Check("Role icon", Opt("roleIcon", Restyle))
     b:Check("Use the Itsu:UI bar texture", Opt("itsuTexture", Restyle))
-    local get, set = Opt("nameAnchor", Restyle)
-    b:Dropdown("Name position", function() return Label(CORNERS, DB.nameAnchor) end, Radios(b, CORNERS, get, set))
+    b:Toggle("Name position", { { "Top", "TOP" }, { "Middle", "MIDDLE" }, { "Bottom", "BOTTOM" } }, Opt("nameSpot", Restyle))
+    b:Toggle("Justify name", { { "Left", "LEFT" }, { "Center", "CENTER" }, { "Right", "RIGHT" } }, Opt("nameJustify", Restyle))
+    b:Check("Limit name length", Opt("nameLimit", Restyle))
+    b:Slider("Letters to show", 1, 12, 1, Opt("nameLetters", Restyle))
     b:Slider("Name size", 6, 18, 1, Opt("nameSize", Restyle))
     b:Toggle("Name outline", { { "None", "" }, { "Outline", "OUTLINE" }, { "Thick", "THICKOUTLINE" } },
         Opt("nameOutline", Restyle))
+    b:Check("Show health %", Opt("pct", Restyle))
     b:Slider("Health % size", 6, 18, 1, Opt("pctSize", Restyle))
     b:Check("Outline health %", Opt("pctOutline", Restyle))
 
@@ -1113,9 +1218,70 @@ ns.RegisterPanel(45.2, "Auras", function(b)
     end
 end, GROUP)
 
+-- search box at the top of a dropdown. one edit box we own, parked on a blank row
+-- whenever that menu shows, typing rebuilds the open menu around it.
+-- eb.dd is the dropdown whose menu is showing it, refreshes of the others leave it be
+local searchBox, searchQ, searchTyping = nil, "", false
+
+local function SearchFor(dd)
+    if not searchBox then
+        local ok, eb = pcall(CreateFrame, "EditBox", nil, UIParent, "SearchBoxTemplate")
+        if not ok then return end
+        eb:SetAutoFocus(false)
+        eb:Hide()
+        eb:SetScript("OnTextChanged", function(self, user)
+            SearchBoxTemplate_OnTextChanged(self)
+            if not user or not self.dd then return end
+            searchQ = self:GetText()
+            searchTyping = true
+            self.dd:GenerateMenu()
+        end)
+        eb:SetScript("OnEnterPressed", eb.ClearFocus)
+        searchBox = eb
+    end
+    -- park it again when the menu goes away so it cant ride a pooled row
+    if not dd.itsuSearch then
+        dd.itsuSearch = true
+        dd:RegisterCallback(DropdownButtonMixin.Event.OnMenuClose, function()
+            if searchBox.dd ~= dd then return end
+            searchBox.dd, searchQ, searchTyping = nil, "", false
+            searchBox:ClearFocus()
+            searchBox:SetText("")
+            searchBox:Hide()
+            searchBox:SetParent(UIParent)
+        end, searchBox)
+    end
+    return searchBox
+end
+
+-- returns the lowercase filter for this dropdown
+local function AddSearch(dd, root)
+    if not (dd.RegisterCallback and DropdownButtonMixin and DropdownButtonMixin.Event) then return "" end
+    local eb = SearchFor(dd)
+    if not eb then return "" end
+    root:CreateFrame():AddInitializer(function(row)
+        row:SetHeight(30)
+        eb.dd = dd
+        eb:SetParent(row)
+        eb:SetFrameStrata(row:GetFrameStrata())
+        eb:SetFrameLevel(row:GetFrameLevel() + 5)
+        eb:ClearAllPoints()
+        eb:SetPoint("TOPLEFT", 12, -4)
+        eb:SetPoint("BOTTOMRIGHT", -6, 4)
+        eb:Show()
+        if eb:GetText() ~= searchQ then eb:SetText(searchQ) end
+        if searchTyping then
+            searchTyping = false
+            eb:SetFocus()
+            eb:SetCursorPosition(#searchQ)
+        end
+    end)
+    return eb.dd == dd and searchQ:lower() or ""
+end
+
 ns.RegisterPanel(45.3, "HoT Slots", function(b)
     b:Text("Four slots across the middle of each frame: [1] [2] [3] [4]. Tick which buffs light up each slot.")
-    b:Note("Saved per character. It's the buff's spell ID, which isn't always the one you cast (Renewing Mist casts 115151, the buff is 119611). Tooltip IDs shows it when you mouse over the buff.")
+    b:Note("Saved per character. Only your class's buffs are listed and only your own casts show up. They're the buff's spell ID, which isn't always the one you cast (Renewing Mist casts 115151, the buff is 119611).")
 
     local function HotsChanged()
         QueueAuras()
@@ -1133,32 +1299,19 @@ ns.RegisterPanel(45.3, "HoT Slots", function(b)
             local names = {}
             for i, id in ipairs(hs.spells) do names[i] = SpellLabel(id) end
             return table.concat(names, ", ")
-        end, function(_, root)
+        end, function(dd, root)
             root:SetScrollMode(400)
+            local q = AddSearch(dd, root)
             for _, e in ipairs(PickList()) do
-                root:CreateCheckbox(e.name, function() return Has(hs.spells, e.id) ~= nil end, function()
-                    local i = Has(hs.spells, e.id)
-                    if i then table.remove(hs.spells, i) else hs.spells[#hs.spells + 1] = e.id end
-                    HotsChanged()
-                    b:Refresh()
-                end)
+                if q == "" or e.name:lower():find(q, 1, true) then
+                    root:CreateCheckbox(e.name, function() return Has(hs.spells, e.id) ~= nil end, function()
+                        local i = Has(hs.spells, e.id)
+                        if i then table.remove(hs.spells, i) else hs.spells[#hs.spells + 1] = e.id end
+                        HotsChanged()
+                        b:Refresh()
+                    end)
+                end
             end
-        end)
-        local add = b:Input("Add by spell ID", function() return "" end)
-        add.box:SetNumeric(true)
-        add.box:SetScript("OnEnterPressed", function(box)
-            local id = tonumber(box:GetText())
-            box:SetText("")
-            box:ClearFocus()
-            if id and C_Spell.GetSpellName(id) and not Has(hs.spells, id) then
-                hs.spells[#hs.spells + 1] = id
-                HotsChanged()
-                b:Refresh()
-            end
-        end)
-        b:Check("Only my casts", function() return hs.mine end, function(v)
-            hs.mine = v
-            HotsChanged()
         end)
         b:Buttons({ { "Clear slot " .. s, function()
             wipe(hs.spells)

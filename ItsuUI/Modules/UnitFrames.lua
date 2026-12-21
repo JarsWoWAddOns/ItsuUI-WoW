@@ -53,6 +53,7 @@ local defaults = {
     playerWidth = 220,
     targetWidth = 220,
     style = "hairline",   -- hairline, readout, shade, classic
+    mouseoverStats = true, -- hp + power numbers under the frame on hover
 }
 
 -- per frame sizes + aura spots. "tot" is target of target
@@ -483,8 +484,12 @@ local function StyleBits(f)
     f.tally:Hide()
     f.tallyText = f.tally:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     f.tallyText:SetPoint("TOPLEFT")
+    -- dark card behind the numbers, hangs off the text so it fits any width
+    local back = ns.Shape(f.tally, "round", "BACKGROUND", 0.04, 0.04, 0.05, 0.75)
+    back:SetPoint("TOPLEFT", f.tallyText, -7, 5)
+    back:SetPoint("BOTTOMRIGHT", f.tallyText, 7, -5)
     f:HookScript("OnEnter", function(self)
-        if Style() == "classic" then return end
+        if Style() == "classic" or not JarUnitFramesDB.mouseoverStats then return end
         self.tally:Show()
         FillTally(self)
     end)
@@ -556,7 +561,9 @@ local function ApplyStyle(f)
     -- power bar tooltip eats the hover on the new styles
     pb:EnableMouse(classic)
     f.tally:ClearAllPoints()
-    f.tally:SetPoint("TOP" .. L, f, "BOTTOM" .. L, 0, -4)
+    -- f.tally:SetPoint("TOP" .. L, f, "BOTTOM" .. L, 0, -4)
+    -- in and down a bit so the card lines up with the frame edge
+    f.tally:SetPoint("TOP" .. L, f, "BOTTOM" .. L, m and -7 or 7, -8)
     f.tallyText:ClearAllPoints()
     f.tallyText:SetPoint("TOP" .. L)
     f.tallyText:SetJustifyH(m and "RIGHT" or "LEFT")
@@ -707,7 +714,8 @@ local function PaintPower(f, unit)
     local c = PowerBarColor[UnitPowerType(unit)]
     if not c then return end
     f.powerBar:SetStatusBarColor(c.r, c.g, c.b)
-    f.powerHex = string.format("|cff%02x%02x%02x", c.r * 255, c.g * 255, c.b * 255)
+    -- bit lighter than the bar, mana blue is hard to read as text
+    f.powerHex = string.format("|cff%02x%02x%02x", c.r * 165 + 90, c.g * 165 + 90, c.b * 165 + 90)
     local s = Style()
     if s == "classic" then
         f.powerBar.bg:SetVertexColor(c.r * 0.3, c.g * 0.3, c.b * 0.3)
@@ -2272,6 +2280,9 @@ ns.RegisterPanel(40.1, "All Frames", function(b)
     b:Check("Show Level",
         function() return DB.showLevel end,
         function(v) DB.showLevel = v; UpdatePlayerFrame(); UpdateTargetFrame() end)
+    b:Check("Mouseover Stats  (health + power under the frame)",
+        function() return DB.mouseoverStats end,
+        function(v) DB.mouseoverStats = v end)
     b:Check("Show Target Item Level",
         function() return DB.showTargetItemLevel end,
         function(v)

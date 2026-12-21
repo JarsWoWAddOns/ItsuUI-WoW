@@ -169,3 +169,330 @@ ev:SetScript("OnEvent", function(self, event, isLogin, isReload)
     -- action slot info isnt always there right away, after a login or a swap
     C_Timer.After(2, SwapIfModeChanged)
 end)
+
+-------------------------------------------------------------------------------
+-- target modes: who a slot casts at. the slot keeps the real spell and the click only fills in
+-- the unit, so cooldowns and range still work and no macros get used. saved per bar mode, slot
+-- and spell, another spec with something else in that slot is left alone
+-------------------------------------------------------------------------------
+local Aim = {}
+ns.Aim = Aim
+
+Aim.MODES = {
+    { label = "Normal" },
+    { key = "heal", label = "Healer target's target", color = { 0.15, 1, 0.15 },
+        opts = "[help,nodead] target; [@targettarget,help,nodead] targettarget; none" },
+    { key = "harm", label = "Enemy target's target", color = { 1, 0.12, 0.12 },
+        opts = "[harm,nodead] target; [@targettarget,harm,nodead] targettarget; none" },
+    { key = "self", label = "Self", color = { 1, 0.85, 0 }, opts = "player" },
+}
+local BY_KEY = {}
+for _, m in ipairs(Aim.MODES) do
+    if m.key then BY_KEY[m.key] = m end
+end
+
+function Aim.Next(key)
+    for i, m in ipairs(Aim.MODES) do
+        if m.key == key then return Aim.MODES[i % #Aim.MODES + 1].key end
+    end
+end
+
+local aimCtl
+local aimed, aimButtons = {}, {} -- aimed[slot] = what the secure side has right now
+
+local function Saved()
+    local aims = ns.char.aims
+    if not aims then
+        -- the first day only had the controller ones
+        aims = { controller = ns.char.aim }
+        ns.char.aims, ns.char.aim = aims, nil
+    end
+    local mode = ns.BarMode()
+    aims[mode] = aims[mode] or {}
+    return aims[mode]
+end
+
+-- name + id. saved by name so a new rank on forever keeps its setting
+function Aim.BaseSpell(id)
+    id = id and C_Spell.GetBaseSpell(id)
+    if id then return C_Spell.GetSpellName(id), id end
+end
+
+function Aim.SlotSpell(slot)
+    local kind, id = GetActionInfo(slot)
+    if kind == "spell" then return Aim.BaseSpell(id) end
+end
+
+local function ButtonSlot(b)
+    return tonumber(b:GetAttribute("action")) or 0
+end
+
+local function PaintAim(b)
+    local m = BY_KEY[aimed[ButtonSlot(b)] or 0]
+    b.aim:SetShown(m ~= nil)
+    if not m then return end
+    for _, t in ipairs(b.aim.parts) do t:SetVertexColor(m.color[1], m.color[2], m.color[3]) end
+    -- same thickness on every bar no matter how small its scaled
+    if not b.aim.round then b.aim:SetScale(UIParent:GetEffectiveScale()) end
+end
+
+function Aim.Refresh()
+    ns.RunWhenSafe("aim", function()
+        if not aimCtl then return end
+        local saved = Saved()
+        for slot = 1, 180 do
+            local list = saved[slot]
+            local spell = list and Aim.SlotSpell(slot)
+            local key = spell and list[spell]
+            if not BY_KEY[key or 0] then key = nil end
+            if aimed[slot] ~= key then
+                aimed[slot] = key
+                aimCtl:SetAttribute("aim" .. slot, key and BY_KEY[key].opts or nil)
+            end
+        end
+        for _, b in ipairs(aimButtons) do PaintAim(b) end
+    end)
+end
+
+function Aim.Get(slot)
+    local list, spell = Saved()[slot], Aim.SlotSpell(slot)
+    return list and spell and list[spell] or nil
+end
+
+-- key nil = normal
+function Aim.Set(slot, spell, key)
+    if not spell then return end
+    local saved = Saved()
+    local list = saved[slot] or {}
+    list[spell] = key
+    saved[slot] = next(list) and list or nil
+    Aim.Refresh()
+end
+
+local BORDER = 3
+local function AddBorder(b, round)
+    local f = CreateFrame("Frame", nil, b)
+    f:SetAllPoints()
+    f:SetFrameLevel(b:GetFrameLevel() + 6)
+    f.parts, f.round = {}, round
+    if round then
+        -- two thin rings stacked
+        for i = 0, 1 do
+            local t = ns.Shape(f, "ring", "OVERLAY")
+            t:SetPoint("TOPLEFT", -i, i)
+            t:SetPoint("BOTTOMRIGHT", i, -i)
+            f.parts[i + 1] = t
+        end
+    else
+        f:SetIgnoreParentScale(true)
+        for i, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+            { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+            local t = f:CreateTexture(nil, "OVERLAY")
+            t:SetTexture("Interface\\Buttons\\WHITE8X8")
+            t:SetPoint(side[1])
+            t:SetPoint(side[2])
+            if i <= 2 then t:SetHeight(BORDER) else t:SetWidth(BORDER) end
+            f.parts[i] = t
+        end
+    end
+    f:Hide()
+    b.aim = f
+end
+
+-- any ActionBarButtonTemplate button. round = the controller face buttons
+function Aim.Add(b, round)
+    if b.aim then return end
+    AddBorder(b, round)
+    ns.RunWhenSafe("aim" .. b:GetName(), function()
+        aimCtl = aimCtl or CreateFrame("Frame", "ItsuUIAimCtl", UIParent, "SecureHandlerStateTemplate")
+        SecureHandlerWrapScript(b, "OnClick", aimCtl, [[
+            local opts = owner:GetAttribute("aim" .. (self:GetAttribute("action") or 0))
+            if not opts then
+                self:SetAttribute("unit", nil)
+                return
+            end
+            -- letting go sticks with whoever the press found
+            local unit = not down and self:GetAttribute("aimunit") or SecureCmdOptionParse(opts)
+            if unit == "none" then unit = nil end
+            self:SetAttribute("aimunit", down and unit or nil)
+            self:SetAttribute("unit", unit)
+            -- nobody fits: no cast, same as the macro
+            if not unit then return false end
+        ]])
+        -- a blocked click still flips the checked look
+        b:HookScript("OnClick", function(self)
+            if aimed[ButtonSlot(self)] then self:UpdateState() end
+        end)
+        b:HookScript("OnAttributeChanged", function(self, name)
+            if name == "action" then PaintAim(self) end
+        end)
+        aimButtons[#aimButtons + 1] = b
+        Aim.Refresh()
+    end)
+end
+
+-- set target mode, keyboard bars. hover a button, press the key to walk the modes -----
+local DEFAULT_KEY = "Q"
+local setting, hovered, hint
+local keyOwner = CreateFrame("Frame", "ItsuUIAimKeys", UIParent)
+
+function Aim.Key()
+    return ns.db.bars.aimKey or DEFAULT_KEY
+end
+
+local function Hex(c)
+    return ("|cff%02x%02x%02x"):format(math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255))
+end
+
+local function ModeText(key)
+    local m = BY_KEY[key or 0]
+    return m and Hex(m.color) .. m.label .. "|r" or "Normal"
+end
+
+local function ShowTip(b)
+    local slot = ButtonSlot(b)
+    local spell = Aim.SlotSpell(slot)
+    -- owned by the cover, the bar button would put its own tooltip back
+    GameTooltip:SetOwner(b.aimCover, "ANCHOR_RIGHT")
+    if spell then
+        GameTooltip:AddLine(spell, 1, 1, 1)
+        GameTooltip:AddLine("Casts at: " .. ModeText(Aim.Get(slot)))
+        GameTooltip:AddLine(GetBindingText(Aim.Key()) .. " or left click: next", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("Right click: back to Normal", 0.7, 0.7, 0.7)
+    else
+        GameTooltip:AddLine("Only spells can have a target mode", 0.7, 0.7, 0.7)
+    end
+    GameTooltip:Show()
+end
+
+local function SetHovered(reset)
+    if not hovered then return end
+    local slot = ButtonSlot(hovered)
+    local spell = Aim.SlotSpell(slot)
+    if not spell then return end
+    Aim.Set(slot, spell, not reset and Aim.Next(Aim.Get(slot)) or nil)
+    ShowTip(hovered)
+end
+
+-- sits over a bar button while setting, so clicks dont cast or drag anything
+local function Cover(b)
+    if b.aimCover then return b.aimCover end
+    local c = CreateFrame("Button", nil, b)
+    c:SetAllPoints()
+    c:SetFrameLevel(b:GetFrameLevel() + 600)
+    c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    c:SetHighlightTexture("Interface\\Buttons\\WHITE8X8", "ADD")
+    c:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.2)
+    c:SetScript("OnEnter", function()
+        hovered = b
+        ShowTip(b)
+    end)
+    c:SetScript("OnLeave", function()
+        hovered = nil
+        GameTooltip:Hide()
+    end)
+    c:SetScript("OnClick", function(_, button) SetHovered(button == "RightButton") end)
+    b.aimCover = c
+    return c
+end
+
+local function BindKeys()
+    ClearOverrideBindings(keyOwner)
+    SetOverrideBindingClick(keyOwner, true, Aim.Key(), "ItsuUIAimCycle")
+    SetOverrideBindingClick(keyOwner, true, "ESCAPE", "ItsuUIAimExit")
+    hint.text:SetText(("Target mode: hover a button, press %s.   %s   %s   %s      Esc when done"):format(
+        GetBindingText(Aim.Key()), ModeText("heal"), ModeText("harm"), ModeText("self")))
+    hint:SetWidth(hint.text:GetStringWidth() + 44)
+end
+
+local function Build()
+    local cycle = CreateFrame("Button", "ItsuUIAimCycle", UIParent)
+    cycle:RegisterForClicks("AnyDown")
+    cycle:SetScript("OnClick", function() SetHovered() end)
+    local exit = CreateFrame("Button", "ItsuUIAimExit", UIParent)
+    exit:RegisterForClicks("AnyDown")
+    exit:SetScript("OnClick", function() Aim.SetMode(false) end)
+
+    hint = CreateFrame("Frame", nil, UIParent)
+    hint:SetPoint("TOP", 0, -90)
+    hint:SetSize(400, 40)
+    hint:SetFrameStrata("DIALOG")
+    ns.Glass(hint, 0.85, "pill")
+    hint.text = hint:CreateFontString(nil, "OVERLAY")
+    hint.text:SetFont(ns.GetFont(), 14, "")
+    hint.text:SetPoint("CENTER")
+end
+
+function Aim.Setting() return setting end
+
+function Aim.SetMode(on)
+    if (on or false) == (setting or false) then return end
+    if on and InCombatLockdown() then
+        print("|cffff8c00Itsu:UI|r can't set target modes in combat")
+        return
+    end
+    setting = on
+    if on then
+        if not hint then Build() end
+        BindKeys()
+    else
+        ClearOverrideBindings(keyOwner)
+        GameTooltip:Hide()
+        hovered = nil
+    end
+    hint:SetShown(on)
+    for _, b in ipairs(aimButtons) do
+        -- display only focus bars have the mouse off, leave those be
+        if on and b:IsMouseEnabled() then
+            Cover(b):Show()
+        elseif b.aimCover then
+            b.aimCover:Hide()
+        end
+    end
+    if Aim.OnSetMode then Aim.OnSetMode(on) end
+end
+
+-- next key pressed becomes the cycle key, escape keeps the old one
+local grab
+function Aim.PickKey(done)
+    if not grab then
+        grab = CreateFrame("Frame", nil, UIParent)
+        grab:SetAllPoints()
+        grab:SetFrameStrata("TOOLTIP")
+        grab:Hide()
+        grab:EnableKeyboard(true)
+        grab:SetScript("OnKeyDown", function(self, key)
+            if key:match("^[LR]?SHIFT$") or key:match("^[LR]?CTRL$") or key:match("^[LR]?ALT$") or key:match("^[LR]?META$") then return end
+            self:Hide()
+            if key ~= "ESCAPE" then ns.db.bars.aimKey = key end
+            if setting then BindKeys() end
+        end)
+        -- combat or a closed window ends it too
+        grab:SetScript("OnHide", function(self) if self.done then self.done() end end)
+    end
+    if InCombatLockdown() then return done() end
+    grab.done = done
+    grab:Show()
+end
+function Aim.StopPick() if grab then grab:Hide() end end
+
+local aimEv = CreateFrame("Frame")
+aimEv:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+aimEv:RegisterEvent("PLAYER_ENTERING_WORLD")
+aimEv:RegisterEvent("PLAYER_REGEN_DISABLED")
+local soon
+aimEv:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        -- fires right before lockdown, bindings can still go back
+        Aim.SetMode(false)
+        Aim.StopPick()
+        return
+    end
+    -- slot changes come in bursts
+    if soon or not aimCtl then return end
+    soon = true
+    C_Timer.After(0.1, function()
+        soon = nil
+        Aim.Refresh()
+    end)
+end)

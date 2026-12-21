@@ -3,7 +3,7 @@
 -- Left stick moves, right stick looks. A/B/X/Y are slots 1-4 of a bar, L2 + face 5-8, R2 + face 9-12.
 -- Dpad picks the bar (up 1, right 2, down 3, left 4) and it sticks. Select holds bar 6. L1/R1 tab enemy/friend. L3 jumps.
 -- R3 toggles mouse mode (R1 left click, L1 right click). Select + right stick = menu wheel, Select + L2/R2 zooms.
--- R1 held + L1 held = party ring. Start = Esc.
+-- R1 held: dpad targets party, L1 targets yourself. Start = Esc.
 -- Full bar mode shows all 12 slots centered, L2 row left, R2 row right, dpad on its own.
 
 local _, jf = ...
@@ -158,7 +158,7 @@ local PAD_CVARS = {
     SoftTargetInteract = 3,                   -- always pick the npc/object in front
     SoftTargetInteractArc = 1,                -- front arc, not dead center only
     SoftTargetIconInteract = 1,
-    GamePadStickAxisButtons = 1,              -- stick directions as keys, the party ring binds them
+    GamePadStickAxisButtons = 0,              -- only the old party ring needed stick directions as keys
 }
 
 local db
@@ -222,15 +222,12 @@ local function ApplyObjectIcon()
     C_CVar.SetCVar("SoftTargetIconGameObject", db.objectIcon and "1" or "0")
 end
 
--- frozen = party ring is up, stick is the selector only
 -- invert: negative speeds do nothing and the mouse invert cvars dont touch the pad.
--- forever has gamepadInvertYaw/Pitch, retail has no pad invert cvar at all
-local cameraFrozen = false
+-- gamepadInvertYaw/Pitch does it. forever always had them, retail got them in a 12.1 patch
 local function ApplyCamera()
     local s = db.cameraSpeed
     -- local yaw, pitch = db.invertX and -s or s, db.invertY and -s or s
     local yaw, pitch = s, s
-    if cameraFrozen then yaw, pitch = 0, 0 end
     -- C_CVar.SetCVar("mouseInvertYaw", db.invertX and "1" or "0")
     -- C_CVar.SetCVar("mouseInvertPitch", db.invertY and "1" or "0")
     if C_CVar.GetCVar("gamepadInvertPitch") ~= nil then
@@ -436,11 +433,9 @@ local function PadReport()
     Say("group=" .. tostring(IsInGroup()) .. "  ALT-PADDUP -> " .. tostring(GetBindingAction("ALT-PADDUP", true))
         .. "  PADLSHOULDER -> " .. tostring(GetBindingAction("PADLSHOULDER", true))
         .. "  ALT-PADLSHOULDER -> " .. tostring(GetBindingAction("ALT-PADLSHOULDER", true))
-        .. "  ring=" .. tostring(_G.JarStickL1 ~= nil and _G.JarStickRingCtl ~= nil) .. "  StickAxisButtons=" .. tostring(C_CVar.GetCVar("GamePadStickAxisButtons")))
-    Say("ring self test: " .. (ns.RingSelfTest and ns.RingSelfTest() or "no Wheel.lua"))
+        .. "  R1 layer=" .. tostring(_G.JarStickR1 ~= nil) .. "  StickAxisButtons=" .. tostring(C_CVar.GetCVar("GamePadStickAxisButtons")))
     -- Say("now hold R1, then press L2, then R2, then move the right stick. watching for 5 seconds")
-    -- Say("now hold R1 and press L1, let go of both, then L1 first and R1. watching for 8 seconds")
-    Say("now hold R1 and press L1, let go of both, then L1 first and R1, then click L3, then R3. watching for 12 seconds")
+    Say("now hold R1 and press L1, let go of both, then click L3, then R3. watching for 12 seconds")
     ns.padWatch = true
     local seen, t = {}, 0
     local f = CreateFrame("Frame")
@@ -533,12 +528,12 @@ local function SetMouseMode(on)
     ApplyStickInvert()
 end
 
--- retail has no pad invert cvar (forever has gamepadInvertYaw/Pitch), so flip the right stick
+-- old way, only runs if the client has no gamepadInvertYaw/Pitch cvars: flip the right stick
 -- axes in the pad config. C_GamePad.GetConfig only hands back addon made configs, never
 -- blizzard's built-in ones, so this carries a copy of blizzard's default for the pads it
 -- knows (WTF\GamePadConfig_Default.json, configVersion 4) and sends that with the stick
 -- flipped. nothing is touched until invert is ticked, unticking deletes ours again
-local stickFlip = { x = 1, y = 1 } -- the wheel and ring read the flipped axes, they undo it with this
+local stickFlip = { x = 1, y = 1 } -- the wheel reads the flipped axes, it undoes it with this
 ns.stickFlip = stickFlip
 
 local function RawMap(list, field)
@@ -583,8 +578,39 @@ end
 -- this runs on every camera change, so only touch the config when the wanted flip changes.
 -- lastInvert only gets set once it took, so a miss at login (no pad yet) tries again later
 local lastInvert, warnedPad, warnedRefused, invertStatus
+
+-- the old flip stays saved in WTF\GamePadConfig_Addons.json. on top of the cvar it flips
+-- the camera twice and leaves only the cursor inverted, so throw it out
+local oldFlipGone
+local function DropOldFlip()
+    if oldFlipGone then return end
+    RunWhenSafe("stickinvert", function()
+        local id = { vendorID = 1118, productID = 654 }
+        local cfg = C_GamePad.GetConfig(id)
+        if cfg and (cfg.comment or ""):find("JarStick invert", 1, true) then
+            local ok, err = pcall(function()
+                C_GamePad.DeleteConfig(id)
+                C_GamePad.ApplyConfigs()
+            end)
+            if not ok or C_GamePad.GetConfig(id) then
+                if not warnedRefused then
+                    warnedRefused = true
+                    Log("couldn't remove the old stick flip: " .. tostring(err or "still there"))
+                end
+                return
+            end
+            Log("removed the old stick flip, invert uses the game's own setting now")
+        end
+        oldFlipGone = true
+    end)
+end
+
 ApplyStickInvert = function()
-    if C_CVar.GetCVar("gamepadInvertPitch") ~= nil then return end
+    -- if C_CVar.GetCVar("gamepadInvertPitch") ~= nil then return end
+    if C_CVar.GetCVar("gamepadInvertPitch") ~= nil then
+        DropOldFlip()
+        return
+    end
     RunWhenSafe("stickinvert", function()
         local cfgID, key = PadConfigID()
         if not cfgID then
@@ -637,7 +663,6 @@ ApplyStickInvert = function()
         if ns.debug then Log("stick invert " .. want) end
         if stickFlip.x ~= sx or stickFlip.y ~= sy then
             stickFlip.x, stickFlip.y = sx, sy
-            if ns.ApplyRingMap then ns.ApplyRingMap() end
         end
     end)
 end
@@ -1037,6 +1062,7 @@ local function UpdateOverlay()
         -- party and select layers only dim the buttons they use
         local dim = overlay and ((overlay ~= "PARTY" and overlay ~= "SELECT") or text ~= "")
         if b.icon then b.icon:SetAlpha(dim and 0.3 or 1) end
+        if b.aim then b.aim:SetAlpha(dim and 0 or 1) end
         if b.mark then
             local n = overlay == "SPECIAL" and db.marks[b.padKey]
             if n then b.mark:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_" .. n) end
@@ -1051,16 +1077,15 @@ local function UpdateOverlay()
                 b.side.icon:SetTexture(450907)
                 b.side.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
                 b.side.icon:SetVertexColor(1, 1, 1)
-            elseif overlay == "PARTY" and b.padKey == "PADLSHOULDER" then
-                -- Misc_ArrowDown: L1 targets yourself while R1 is held
-                b.side.icon:SetTexture(450905)
-                b.side.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                b.side.icon:SetVertexColor(1, 1, 1)
             else
                 b.side.icon:SetTexture("Interface\\Cursor\\Crosshairs")
                 b.side.icon:SetTexCoord(0, 1, 0, 1)
                 b.side.icon:SetVertexColor(unpack(b.sideColor))
             end
+            -- L1 targets yourself while R1 is held
+            local me = overlay == "PARTY" and b.padKey == "PADLSHOULDER"
+            b.side.icon:SetShown(not me)
+            b.side.me:SetShown(me)
         end
     end
     UpdatePartyHealth()
@@ -1229,6 +1254,10 @@ local function CreateButton(i, def)
         s.icon:SetTexture("Interface\\Cursor\\Crosshairs")
         s.icon:SetVertexColor(unpack(def.color))
         jf.RoundIcon(s.icon)
+        s.me = s:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        s.me:SetPoint("CENTER", s.icon)
+        s.me:SetText("SELF")
+        s.me:Hide()
         s.glyph = s:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         s.glyph:SetPoint("CENTER", 11 * out, 0)
         s.glyph:SetSize(26, 20)
@@ -1495,10 +1524,7 @@ ApplyBindings = function()
                 local key = mod .. def.key
                 local sp = SPECIAL_MODS[mod] and SPECIAL[def.key]
                 local party = mod == "ALT-"
-                if def.key == "PADLSHOULDER" and (mod == "" or party) then
-                    -- L1 goes through JarStickL1 (Wheel.lua): tap = target enemy, with R1 = party ring
-                    SetOverrideBindingClick(bindOwner, false, key, "JarStickL1", "LeftButton")
-                elseif def.panel and SPECIAL_MODS[mod] then
+                if def.panel and SPECIAL_MODS[mod] then
                     -- L2+R2+bumper toggles that sides spare bar grid
                     SetOverrideBindingClick(bindOwner, false, key, "JarStickPanelToggle" .. def.panel, "LeftButton")
                 elseif def.key == "PADRSHOULDER" then
@@ -1901,6 +1927,12 @@ local function Init()
     zoomer:SetScript("OnUpdate", ZoomOnUpdate)
 
     CreateDriver()
+    -- target modes, BarMode.lua
+    for i = 1, NUM_SLOTS do jf.Aim.Add(buttons[i], true) end
+    for _, b in pairs(fullButtons) do jf.Aim.Add(b, true) end
+    for _, p in pairs(ns.panels) do
+        for _, b in ipairs(p.buttons) do jf.Aim.Add(b) end
+    end
 
     -- select: flips the driver to the select page in the restricted env, so it works in combat
     local sel = CreateFrame("Button", "JarStickSelect", UIParent, "SecureHandlerClickTemplate")
@@ -1953,8 +1985,8 @@ local function Init()
     C_Timer.NewTicker(0.1, function()
         if overlay == "PARTY" then UpdatePartyHealth() end
     end)
-    -- L1 is bound to the ring's button, so it has to exist as soon as the bindings do
-    if ns.InitRing then ns.InitRing() end
+    -- R1 is bound to its button, so it has to exist as soon as the bindings do
+    if ns.InitR1 then ns.InitR1() end
     if ns.InitInteract then
         local fn = ns.InitInteract
         ns.InitInteract = nil
@@ -2103,7 +2135,6 @@ ns.SetBarMode = function(mode)
     RefreshPageDriver()
 end
 ns.HealthCurve = HealthCurve
-ns.DispelColor = DispelColor
 
 local panelWas
 ns.SetPlaceMode = function(mode)
@@ -2119,17 +2150,6 @@ ns.SetPlaceMode = function(mode)
         ns.placeMode = mode
     end
     PaintPlace()
-end
-
--- the party ring wants the right stick too
-ns.FreezeCamera = function(on)
-    cameraFrozen = on
-    if on then
-        C_CVar.SetCVar("GamePadCameraYawSpeed", "0")
-        C_CVar.SetCVar("GamePadCameraPitchSpeed", "0")
-    elseif not zoomer:IsShown() then
-        ApplyCamera()
-    end
 end
 
 ns.SlashCommand = function(msg)
@@ -2151,8 +2171,6 @@ ns.SlashCommand = function(msg)
         ns.debug = not ns.debug
         ns.acct.debugLog = {}
         Print("debug " .. (ns.debug and "on: prints interact/menu state changes, saved on /reload" or "off"))
-    elseif cmd == "ring" then
-        if ns.TestRing then ns.TestRing() end
     elseif cmd == "book" or cmd == "spells" then
         ns.ToggleBook("spells")
     elseif cmd == "talents" then

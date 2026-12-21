@@ -205,7 +205,7 @@ ns.RegisterModule("controller", "Controller", function()
         b:Note("A / B / X / Y are slots 1-4 of the picked bar, L2 + face button 5-8, R2 + face button 9-12. The d-pad picks the bar and it stays picked. Drag spells, items and macros onto the face buttons, hold L2 or R2 while dropping to fill 5-8 or 9-12. L1 / R1 tab target (L1 enemy, R1 friend).")
 
         b:Header("Party layer  (hold R1)")
-        b:Note("Tap R1 to tab through friends. Hold R1 and the d-pad targets party members 2 to 5. R1 + L1 together (either order) opens the party ring: point the right stick at someone and they're targeted right away, let go of either to close it. In a raid the ring shows your own group.")
+        b:Note("Tap R1 to tab through friends. Hold R1 and the d-pad targets party members 2 to 5. R1 + L1 targets yourself.")
         Choice(b, "Party health colors on the d-pad",
             { { "Border and fill", "both" }, { "Fill only", "fill" }, { "Border only", "border" }, { "Off", "off" } },
             Key("partyHealth"))
@@ -235,6 +235,7 @@ ns.RegisterModule("controller", "Controller", function()
         b:Note("Tap Select for the menu: d-pad picks, X opens, B or another tap closes. Out of combat only. A window opened from it turns the cursor on, closing it turns it off. Holding Select still pages the face buttons to the bar picked on the Bars page (Action Bar 6 by default), and L2 / R2 zoom while it is held. Hold Select for 2 seconds without pressing anything else to hide or show the chat windows.")
         b:Note("Start opens the game menu: d-pad picks, X selects, B goes back to the game. On the flight map the d-pad hops between flight points, Y switches to an A-Z list, X flies.")
         b:Note("Spellbook and Talents in the menu open Blizzard's own windows. The pad book is L2 + R2 + A (spells) and L2 + R2 + Y (talents). X picks a spell up, then press a face button to put it there. The d-pad switches bars, hold L2 or R2 for slots 5-12, L1 or R1 to drop it into a spare grid. Start cancels. Out of combat only.")
+        b:Note("While placing a spell, click the stick that jumps to pick who it casts at: normal, healer target's target (your target if it's friendly, else its target), enemy target's target (the same for enemies) or yourself. The button gets a green, red or yellow border to match. To change it later, pick the spell up again and drop it on the same slot.")
         b:Slider("Pad spellbook and talents window scale", 0.8, 2, 0.05, function() return db.configScale end,
             function(v) db.configScale = v end, Fmt(2))
         b:Note("Itsu:UI is the last tile in the menu. In this window the d-pad walks the settings, X picks, left / right change a value, L1 / R1 flip pages, Y jumps to search.")
@@ -288,7 +289,7 @@ ns.RegisterModule("controller", "Controller", function()
         b:Note("Controller settings save per character. Save them as a named profile to reuse on other characters.")
 
         b:Header("Commands")
-        b:Note("/jf pad | ui | debug | ring | book | talents | mouse | lock | unlock | reset | resetall\n/jf save <name> | load <name> | delete <name> | list")
+        b:Note("/jf pad | ui | debug | book | talents | mouse | lock | unlock | reset | resetall\n/jf save <name> | load <name> | delete <name> | list")
 
         b:Header("Reset")
         b:Buttons({

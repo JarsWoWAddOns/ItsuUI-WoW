@@ -15,7 +15,7 @@ local LIST_W, PAGE_W = 250, 564
 local ROW_H = 30
 local ICON_FILE = "Interface\\AddOns\\ItsuUI\\textures\\icon.tga"
 
--- right side shows one of: el, group, import, lookup, none
+-- right side shows one of: el, group, import, lookup, examples, none
 local view = { kind = DB.sel and "el" or "none" }
 local win, Redraw
 
@@ -750,14 +750,26 @@ end
 
 local function BuildImport(b)
     b:Header("Import")
-    b:Note("Paste a Prog Aura string, or an export from the old JarsEasyTracker.")
+    b:Note("Paste a Prog Aura string, an Export everything string, or an export from the old JarsEasyTracker.")
     local row = b:Custom(34)
     local box = b:NewEditBox(row, b:W(), 26)
     box:SetPoint("LEFT", 0, 0)
     box:SetMaxLetters(0)
     local result = b:Text("")
     b:Buttons({ { "Import", function()
-        local el = pa.Import(box:GetText())
+        local text = box:GetText()
+        if text:trim():match("^PAALL1:") then
+            local first, ng, ne = pa.ImportAll(text)
+            if not first and not ng then
+                result.label:SetText("That export didnt read right, it might be cut off.")
+                return
+            end
+            box:SetText("")
+            result.label:SetText(string.format("Added %d groups and %d trackers.", ng, ne))
+            if first then Pick("el", first.id) else Redraw() end
+            return
+        end
+        local el = pa.Import(text)
         if not el then
             result.label:SetText("That didnt read as a Prog Aura or JET string.")
             return
@@ -768,6 +780,115 @@ local function BuildImport(b)
         pa.Changed(el)
         Pick("el", el.id)
     end, 140 } })
+
+    b:Header("Export everything")
+    b:Note("Every group and tracker on this character in one string. Importing it adds to what's there, nothing gets replaced.")
+    local allRow = b:Custom(34)
+    local all = b:NewEditBox(allRow, b:W(), 26)
+    all:SetPoint("LEFT", 0, 0)
+    all:SetMaxLetters(0)
+    all:SetScript("OnEditFocusGained", function(s) s:HighlightText() end)
+    b:OnRefresh(function() all:SetText("") end)
+    b:Buttons({ { "Export all", function()
+        all:SetText(pa.ExportAll())
+        all:SetFocus()
+        all:HighlightText()
+    end, 140 } })
+    b:Note("Ctrl+C the text, paste it into Import on another character.")
+end
+
+-- ready made trackers, checked against live 12.1.7. spells = {id, stacks}, 0 stacks on a spend clears it all
+local EXAMPLES = {
+    { class = "WARRIOR", spec = 2, name = "Whirlwind cleave", max = 4, dur = 20,
+      add = { { 190411, 4 } },
+      spend = { { 23881, 1 }, { 335096, 1 }, { 85288, 1 }, { 335097, 1 }, { 184367, 1 }, { 5308, 1 }, { 280735, 1 }, { 315720, 1 } },
+      note = "Improved Whirlwind. Running Crashing Thunder? add Thunder Clap (6343) +4." },
+    { class = "MONK", spec = 2, name = "Teachings of the Monastery", max = 4, dur = 20, icon = 100784, glow = true,
+      add = { { 100780, 2 }, { 325197, 4 } }, spend = { { 100784, 0 } },
+      note = "Tiger Palm +2 is with Way of the Crane, set it to 1 without. Chi-Ji +4 is Celestial Harmony." },
+    { class = "MONK", spec = 2, name = "Thunder Focus Tea", max = 1, dur = 30,
+      add = { { 116680, 1 } }, spend = { { 124682, 1 }, { 115151, 1 }, { 107428, 1 } },
+      note = "With Focused Thunder set Tea to +2 and max to 2." },
+    { class = "MONK", spec = 3, name = "Teachings of the Monastery", max = 4, dur = 20, icon = 100784, glow = true,
+      add = { { 100780, 1 } }, spend = { { 100784, 0 } },
+      note = "Cap is 4 on the live tooltip, one guide says 8. Bump max if it glows early." },
+    { class = "MONK", spec = 1, name = "Blackout Combo", max = 1, dur = 15,
+      add = { { 205523, 1 } }, spend = { { 100780, 1 }, { 121253, 1 } } },
+    { class = "WARLOCK", spec = 3, name = "Backdraft", max = 2, dur = 10,
+      add = { { 17962, 1 } }, spend = { { 29722, 1 }, { 116858, 1 }, { 6353, 1 }, { 434506, 1 } } },
+    { class = "HUNTER", spec = 3, name = "Tip of the Spear", max = 3, dur = 10,
+      add = { { 259489, 1 } }, spend = { { 186270, 1 }, { 259495, 1 }, { 1250646, 1 } },
+      note = "Primal Surge: set Kill Command to +2. Add Raptor Swipe as a spend if you take it." },
+    { class = "HUNTER", spec = 2, name = "Precise Shots", max = 1, dur = 15,
+      add = { { 19434, 1 } }, spend = { { 185358, 1 }, { 342049, 1 }, { 257620, 1 }, { 53351, 1 }, { 466930, 1 } },
+      note = "No Scope: add Rapid Fire (257044) +1." },
+    { class = "SHAMAN", spec = 3, name = "Tidal Waves", max = 2, dur = 15,
+      add = { { 61295, 1 } }, spend = { { 77472, 1 }, { 1064, 1 } },
+      note = "Farseer with Primordial Capacity: max 3." },
+    { class = "PRIEST", spec = 2, name = "Holy Word: Serenity", cd = 2050, len = 60, cuts = { { 2061, 6 } } },
+    { class = "PRIEST", spec = 2, name = "Holy Word: Sanctify", cd = 34861, len = 60, cuts = { { 596, 6 } } },
+    { class = "PRIEST", spec = 2, name = "Holy Word: Chastise", cd = 88625, len = 60, cuts = { { 585, 4 }, { 132157, 4 } } },
+}
+
+local function AddExample(ex)
+    local el = CopyTable(pa.DEFAULT_ELEMENT)
+    el.id = DB.nextId
+    DB.nextId = DB.nextId + 1
+    el.name = ex.name
+    el.loadConditions = { class = ex.class, specIndex = ex.spec }
+    el.iconSpellId = ex.icon
+    el.showGlow = ex.glow or false
+    if ex.cd then
+        el.triggerType = "cooldown"
+        el.cooldown.spellId, el.cooldown.cooldown = ex.cd, ex.len
+        for _, c in ipairs(ex.cuts) do table.insert(el.cooldown.reductions, { spellId = c[1], amount = c[2] }) end
+    else
+        local sc = el.spellcast
+        sc.maxStacks, sc.duration = ex.max, ex.dur
+        for _, a in ipairs(ex.add) do table.insert(sc.addRules, { spellId = a[1], stacks = a[2] }) end
+        for _, s in ipairs(ex.spend) do table.insert(sc.clearRules, { spellId = s[1], stacks = s[2] }) end
+    end
+    DB.elements[#DB.elements + 1] = el
+    pa.Changed(el)
+    Pick("el", el.id)
+end
+
+local function BuildExamples(b)
+    b:Header("Examples")
+    b:Note("Spell cast trackers count off your own casts. Add one and it lands in your list, loaded for that spec. "
+        .. "Holy Words use the game's cooldown when it can, the cuts are the fallback.")
+    -- your class first
+    local mine = select(2, UnitClass("player"))
+    local list = {}
+    for _, ex in ipairs(EXAMPLES) do if ex.class == mine then list[#list + 1] = ex end end
+    for _, ex in ipairs(EXAMPLES) do if ex.class ~= mine then list[#list + 1] = ex end end
+    local last
+    for _, ex in ipairs(list) do
+        local key = ex.class .. ex.spec
+        if key ~= last then
+            last = key
+            local cname, cid
+            for _, c in ipairs(pa.CLASSES) do if c[1] == ex.class then cname, cid = c[2], c[3] end end
+            local _, sname = GetSpecializationInfoForClassID(cid, ex.spec)
+            b:Header(cname .. "  " .. (sname or ""))
+        end
+        local row = b:Custom(40)
+        local icon = row:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(28, 28)
+        icon:SetPoint("LEFT", 0, 0)
+        icon:SetTexture(pa.SpellIcon(ex.icon or ex.cd or ex.add[1][1]) or 134400)
+        ns.RoundIcon(icon)
+        local name = SmallText(row, 13, { 0.95, 0.95, 0.96, 1 })
+        name:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, 0)
+        name:SetText(ex.name)
+        local sub = SmallText(row, 11, UI.textDim)
+        sub:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 10, 0)
+        sub:SetText(ex.cd and ("cooldown " .. ex.len .. "s") or ("max " .. ex.max .. ", " .. ex.dur .. "s"))
+        local btn = ns.Button(row, "Add", 80, 26, function() AddExample(ex) end, 12)
+        btn:SetPoint("RIGHT", 0, 0)
+        b:Item(btn, ex.name, function() btn:Click() end)
+        if ex.note then b:Note(ex.note) end
+    end
 end
 
 -- spell lookup: book first, then walks ids in batches like the old dialog did
@@ -904,13 +1025,13 @@ local function PageKey()
     return view.kind
 end
 
-local BUILDERS = { el = BuildElement, group = BuildGroup, import = BuildImport, lookup = BuildLookup, none = BuildNone }
+local BUILDERS = { el = BuildElement, group = BuildGroup, import = BuildImport, lookup = BuildLookup, examples = BuildExamples, none = BuildNone }
 
 local function ShowPage()
     local key = PageKey()
     local kind = key:match("^(%a+)")
     if kind == "none" then view.kind = "none" end
-    local titles = { import = "Import", lookup = "Spell lookup", none = "Prog Auras" }
+    local titles = { import = "Import / Export", lookup = "Spell lookup", examples = "Examples", none = "Prog Auras" }
     pageTitle:SetText(kind == "el" and Cur().name or kind == "group" and CurGroup().name or titles[kind])
     if current and current.key == key then
         current:Refresh()
@@ -1122,11 +1243,17 @@ local function CreateWindow()
     listContent:SetSize(LIST_W - 38, 1)
     listScroll:SetScrollChild(listContent)
 
-    local half = math.floor((LIST_W - 26) / 2)
-    local import = ns.Button(side, "Import", half, 28, function() Pick("import") end, 12)
+    -- local half = math.floor((LIST_W - 26) / 2)
+    -- local import = ns.Button(side, "Import", half, 28, function() Pick("import") end, 12)
+    -- import:SetPoint("BOTTOMLEFT", 10, 48)
+    -- local find = ns.Button(side, "Spell lookup", half, 28, function() Pick("lookup") end, 12)
+    -- find:SetPoint("LEFT", import, "RIGHT", 6, 0)
+    local import = ns.Button(side, "Import", bw, 28, function() Pick("import") end, 12)
     import:SetPoint("BOTTOMLEFT", 10, 48)
-    local find = ns.Button(side, "Spell lookup", half, 28, function() Pick("lookup") end, 12)
+    local find = ns.Button(side, "Lookup", bw, 28, function() Pick("lookup") end, 12)
     find:SetPoint("LEFT", import, "RIGHT", 6, 0)
+    local examples = ns.Button(side, "Examples", bw, 28, function() Pick("examples") end, 12)
+    examples:SetPoint("LEFT", find, "RIGHT", 6, 0)
     unlockBtn = ns.Button(side, "", LIST_W - 20, 28, function()
         ns.db.general.unlocked = not ns.db.general.unlocked
         ns.ApplyShared()

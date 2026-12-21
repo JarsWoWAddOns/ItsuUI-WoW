@@ -1316,6 +1316,26 @@ local function PositionIcon(icon, angle)
     icon:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
 end
 
+-- right click: bar mode + straight into prog auras
+local function QuickMenu(_, root)
+    root:CreateTitle("Itsu:UI")
+    local function IsMode(m) return ns.BarMode() == m end
+    local function SetMode(m) ns.AskBarMode(m) end
+    root:CreateRadio("Keyboard bars", IsMode, SetMode, "bars")
+    root:CreateRadio("Controller mode", IsMode, SetMode, "controller")
+    root:CreateDivider()
+    if ns.OpenProgAuras then
+        root:CreateButton("Prog Auras", function()
+            if JarForeverConfig then JarForeverConfig:Hide() end
+            ns.OpenProgAuras()
+        end)
+    else
+        local off = root:CreateButton("Prog Auras (turned off)")
+        off:SetEnabled(false)
+    end
+    root:CreateButton("Options", function() ns.ToggleConfig() end)
+end
+
 function ns.CreateMinimapButton()
     local icon = CreateFrame("Button", "JarForeverMinimapButton", Minimap)
     ns.minimapButton = icon
@@ -1323,7 +1343,8 @@ function ns.CreateMinimapButton()
     icon:SetFrameStrata("MEDIUM")
     icon:SetFrameLevel(8)
     icon:RegisterForDrag("LeftButton")
-    icon:RegisterForClicks("LeftButtonUp")
+    -- icon:RegisterForClicks("LeftButtonUp")
+    icon:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     PositionIcon(icon, ns.db.general.minimapAngle)
 
     icon.bg = icon:CreateTexture(nil, "BACKGROUND")
@@ -1348,11 +1369,20 @@ function ns.CreateMinimapButton()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText("Itsu:UI")
         GameTooltip:AddLine("Click for options", 0.5, 0.5, 1)
+        GameTooltip:AddLine("Right click for the quick menu", 0.5, 0.5, 1)
         GameTooltip:AddLine("Drag to move", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    icon:SetScript("OnClick", ns.ToggleConfig)
+    -- icon:SetScript("OnClick", ns.ToggleConfig)
+    icon:SetScript("OnClick", function(self, button)
+        if button == "RightButton" and MenuUtil and MenuUtil.CreateContextMenu then
+            GameTooltip:Hide()
+            MenuUtil.CreateContextMenu(self, QuickMenu)
+        else
+            ns.ToggleConfig()
+        end
+    end)
 
     icon:SetScript("OnDragStart", function(self)
         self:SetScript("OnUpdate", function(s)

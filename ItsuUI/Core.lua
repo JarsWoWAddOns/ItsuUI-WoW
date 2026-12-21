@@ -214,6 +214,54 @@ for name, file in pairs(TEXTURES) do
     LSM:Register(LSM.MediaType.STATUSBAR, name, TEXTURE_PATH .. file .. ".tga")
 end
 
+-- fonts ship with us, no font pack needed. names match SharedMediaAdditionalFonts
+local FONT_PATH = "Interface\\AddOns\\ItsuUI\\fonts\\"
+local FONTS = {
+    ["Abel"]                      = "Abel-Regular.ttf",
+    ["Accidental Presidency"]     = "Accidental Presidency.ttf",
+    ["ACTION MAN"]                = "ActionMan.ttf",
+    ["Alatsi"]                    = "Alatsi-Regular.ttf",
+    ["Alba Super"]                = "ALBAS___.ttf",
+    ["Alexandria"]                = "Alexandria.ttf",
+    ["Alyamama"]                  = "Alyamama.ttf",
+    ["Arm Wrestler"]              = "ArmWrestler.ttf",
+    ["Baar Sophia"]               = "BAARS___.TTF",
+    ["Blazed"]                    = "Blazed.ttf",
+    ["Boris Black Bloxx"]         = "BorisBlackBloxx.ttf",
+    ["Boris Black Bloxx Dirty"]   = "BorisBlackBloxxDirty.ttf",
+    ["Collegiate"]                = "COLLEGIA.ttf",
+    ["Continuum Medium"]          = "ContinuumMedium.ttf",
+    ["Dangrek"]                   = "Dangrek-Regular.ttf",
+    ["DejaVu Sans"]               = "DejaVuSans.ttf",
+    ["DejaVu Sans, Bold"]         = "DejaVuSans-Bold.ttf",
+    ["DieDieDie"]                 = "DieDieDie.ttf",
+    ["Diogenes"]                  = "DIOGENES.ttf",
+    ["Disko"]                     = "Disko.ttf",
+    ["Expressway, Bold"]          = "Expressway-Bold.ttf",
+    ["Frakturika Spamless"]       = "FRAKS___.ttf",
+    ["Homespun TT BRK"]           = "Homespun.ttf",
+    ["IM Fell English SC"]        = "IMFeENsc28P.ttf",
+    ["Impact"]                    = "impact.ttf",
+    ["Liberation Sans"]           = "LiberationSans-Regular.ttf",
+    ["Liberation Serif"]          = "LiberationSerif-Regular.ttf",
+    ["Mystic Orbs"]               = "MystikOrbs.ttf",
+    ["Pokemon Solid"]             = "Pokemon Solid.ttf",
+    ["PT Sans Narrow, Bold"]      = "PTSansNarrow-Bold.ttf",
+    ["Rock Show Whiplash"]        = "Rock Show Whiplash.ttf",
+    ["SF Diego Sans"]             = "SF Diego Sans.ttf",
+    ["Solange"]                   = "Solange.ttf",
+    ["Star Cine"]                 = "starcine.ttf",
+    ["Trashco"]                   = "trashco.ttf",
+    ["Ubuntu Condensed"]          = "Ubuntu-C.ttf",
+    ["Ubuntu Light"]              = "Ubuntu-L.ttf",
+    ["Waltograph UI"]             = "waltographUI.ttf",
+    ["X360"]                      = "X360.ttf",
+    ["Yanone Kaffeesatz Regular"] = "YanoneKaffeesatz-Regular.ttf",
+}
+for name, file in pairs(FONTS) do
+    LSM:Register(LSM.MediaType.FONT, name, FONT_PATH .. file)
+end
+
 function ns.GetTexture()
     return LSM:Fetch("statusbar", ns.db.general.texture)
 end
@@ -422,7 +470,8 @@ end
 -------------------------------------------------------------------------------
 local GENERAL_DEFAULTS = {
     texture      = "Solid",
-    globalFont   = ns.FONT_DEFAULT,
+    -- globalFont   = ns.FONT_DEFAULT,
+    globalFont   = "Abel",
     bgAlpha      = 0,
     unlocked     = false,
     configScale  = 0.85, -- bumped x1.15 once below, so 0.98 on screen
@@ -444,6 +493,11 @@ local function InitDB()
     if db.general.texture then db.general.texture = db.general.texture:gsub("^Jar ", "") end
     for k, v in pairs(GENERAL_DEFAULTS) do
         if db.general[k] == nil then db.general[k] = v end
+    end
+    -- abel is the new default, move people off blizzard default once
+    if not db.general.fontBumped then
+        if db.general.globalFont == ns.FONT_DEFAULT then db.general.globalFont = "Abel" end
+        db.general.fontBumped = true
     end
     -- the window read a bit small, everyone gets 15% more once
     if not db.general.scaleBumped then
@@ -480,6 +534,20 @@ local function InitDB()
     ns.char = JarForeverCharDB
 end
 
+-- no blizzard tutorials or help tips, nobody needs them after 20 years
+local TUTORIAL_CVARS = {
+    showTutorials = "0",
+    hideHelptips = "1",                                  -- retail only
+    softTargetInteractionTutorialTotalInteractions = "2", -- interact key tip, 2 = done
+}
+
+local function HideTutorials()
+    for cvar, want in pairs(TUTORIAL_CVARS) do
+        local cur = C_CVar.GetCVar(cvar)
+        if cur and cur ~= want then C_CVar.SetCVar(cvar, want) end
+    end
+end
+
 -------------------------------------------------------------------------------
 -- Events
 -------------------------------------------------------------------------------
@@ -501,6 +569,7 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         end
 
     elseif event == "PLAYER_LOGIN" then
+        HideTutorials()
         ns.CreateMinimapButton()
         print("|cffff8c00Itsu:UI|r loaded. Type |cff00ffff/jf|r for options.")
         local old = ns.GetOldAddonsOn()

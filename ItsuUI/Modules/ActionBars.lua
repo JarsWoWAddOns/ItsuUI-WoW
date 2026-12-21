@@ -915,7 +915,8 @@ local function CreateActionButton(parent, index, size)
             LibKeyBound:Set(self)
         end
     end)
-    
+
+    ns.Aim.Add(button)
     return button
 end
 
@@ -1014,6 +1015,7 @@ local function AcquireFocusButton(parent, slotID, size)
         btn:RegisterForClicks("AnyUp")
         btn:SetHitRectInsets(0, 0, 0, 0)
         InitFocusButtonVisuals(btn)
+        ns.Aim.Add(btn)
     else
         -- Recycled — re-parent and re-register events
         btn:SetParent(parent)
@@ -1670,6 +1672,7 @@ SlashCmdList["JG13"] = function(msg)
 
     if msg == "bind" or msg == "keybind" or msg == "kb" then
         if LibKeyBound then
+            ns.Aim.SetMode(false)
             LibKeyBound:Toggle()
             if LibKeyBound:IsShown() then
                 print("|cffff8c00Itsu:UI|r Keybind mode enabled. Hover over a button and press a key.")
@@ -1913,12 +1916,17 @@ ns.RegisterPanel(20.1, "Keyboard Bars", function(b)
     local row = b:Buttons({
         { keybindText, function()
             if LibKeyBound then
+                ns.Aim.SetMode(false)
                 LibKeyBound:Toggle()
                 if LibKeyBound:IsShown() then
                     print("|cffff8c00Itsu:UI|r Hover over a button and press a key to bind it.")
                 end
             end
         end, 160, key = "keybind" },
+        { "Set Target Mode", function()
+            if LibKeyBound and LibKeyBound:IsShown() then LibKeyBound:Deactivate() end
+            ns.Aim.SetMode(not ns.Aim.Setting())
+        end, 160, key = "aim" },
         { "Reset to Defaults", function()
             activeProfile = CreateDefaultProfile()
             currentLayoutName = nil
@@ -1939,6 +1947,21 @@ ns.RegisterPanel(20.1, "Keyboard Bars", function(b)
             row.keybind.label:SetText(keybindText)
         end)
     end
+    ns.Aim.OnSetMode = function(on)
+        row.aim.label:SetText(on and "Exit Target Mode" or "Set Target Mode")
+    end
+
+    local function KeyText() return "Target Mode Key: " .. GetBindingText(ns.Aim.Key()) end
+    local keyRow
+    keyRow = b:Buttons({
+        { KeyText(), function()
+            keyRow.pick.label:SetText("Press a key...")
+            ns.Aim.PickKey(function() keyRow.pick.label:SetText(KeyText()) end)
+        end, 200, key = "pick" },
+    })
+    b:OnRefresh(function() keyRow.pick.label:SetText(KeyText()) end)
+    keyRow:HookScript("OnHide", ns.Aim.StopPick)
+    b:Note("Target mode: hover a button and press the key (or left click) to pick who that spell casts at. Green border = healer target's target: your target if it's friendly, else its target. Red = the same for enemies. Yellow = yourself. Right click goes back to normal.")
 
     RefreshConfigUI = function()
         ns.RefreshPanel("Keyboard Bars")
