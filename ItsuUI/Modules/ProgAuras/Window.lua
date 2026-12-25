@@ -399,6 +399,55 @@ end
 -------------------------------------------------------------------------------
 -- pages
 -------------------------------------------------------------------------------
+-- class, spec, talent. trackers and groups both. after = what to run on a change
+local function ClassSpecTalentRows(b, LC, after)
+    b:Dropdown("Class", function()
+        for _, c in ipairs(pa.CLASSES) do
+            if c[1] == LC().class then return c[2] end
+        end
+        return "Any class"
+    end, function(_, root)
+        root:CreateRadio("Any class", function() return LC().class == nil end, function()
+            LC().class, LC().specIndex = nil, nil
+            after()
+        end)
+        for _, c in ipairs(pa.CLASSES) do
+            root:CreateRadio(c[2], function() return LC().class == c[1] end, function()
+                if LC().class ~= c[1] then LC().specIndex = nil end
+                LC().class = c[1]
+                after()
+            end)
+        end
+    end)
+    local function SpecName(i)
+        for _, c in ipairs(pa.CLASSES) do
+            if c[1] == LC().class and GetSpecializationInfoForClassID then
+                local _, name = GetSpecializationInfoForClassID(c[3], i)
+                if name then return name end
+            end
+        end
+        return "Spec " .. i
+    end
+    b:Dropdown("Spec", function()
+        return LC().specIndex and SpecName(LC().specIndex) or "Any spec"
+    end, function(_, root)
+        root:CreateRadio("Any spec", function() return LC().specIndex == nil end, function()
+            LC().specIndex = nil
+            after()
+        end)
+        for i = 1, 4 do
+            root:CreateRadio(SpecName(i), function() return LC().specIndex == i end, function()
+                LC().specIndex = i
+                after()
+            end)
+        end
+    end)
+    SpellRow(b, "Knows talent", function() return LC().talentSpellId or 0 end, function(v)
+        LC().talentSpellId = v > 0 and v or nil
+        after()
+    end)
+end
+
 local function BuildElement(b)
     local el = Cur()
     local icon = el.elementType == "icon"
@@ -568,13 +617,17 @@ local function BuildElement(b)
 
     b:Header("Load when")
     local function LC() return Cur().loadConditions end
+    ClassSpecTalentRows(b, LC, Edited)
+    if el.positioning == "grouped" then
+        b:Note("The group can have its own class / spec / talent too, both have to pass.")
+    end
+    --[[ moved to ClassSpecTalentRows, groups use it too
     b:Dropdown("Class", function()
         for _, c in ipairs(pa.CLASSES) do
             if c[1] == LC().class then return c[2] end
         end
         return "Any class"
     end, function(_, root)
-        root:SetScrollMode(400)
         root:CreateRadio("Any class", function() return LC().class == nil end, function()
             LC().class, LC().specIndex = nil, nil
             Edited()
@@ -614,6 +667,7 @@ local function BuildElement(b)
         LC().talentSpellId = v > 0 and v or nil
         Edited()
     end)
+    ]]
     b:Toggle("Combat", { { "Any", "any" }, { "In", true }, { "Out", false } },
         function()
             local v = LC().inCombat
@@ -676,6 +730,11 @@ local function BuildGroup(b)
     end
 
     b:Header("Group")
+    b:Check("Enabled", function() return G().enabled end, function(v)
+        G().enabled = v
+        pa.SetupAll()
+        Redraw()
+    end)
     local nameRow = b:Input("Name", function() return G().name end)
     nameRow.box:HookScript("OnEditFocusLost", function(box)
         local name = box:GetText():trim()
@@ -695,6 +754,13 @@ local function BuildGroup(b)
 
     b:Header("Position")
     Mover(b, function() return G().position end, Done)
+
+    b:Header("Load when  (optional)")
+    ClassSpecTalentRows(b, function() return G().loadConditions end, function()
+        pa.SetupAll()
+        Redraw()
+    end)
+    b:Note("Every tracker in the group only loads when these match, on top of its own Load when. Leave them on Any to skip.")
 
     b:Header("Order")
     b:Note(G().layout == "vertical" and "Top of the list sits at the top." or "Top of the list sits on the left.")
@@ -733,7 +799,11 @@ local function BuildGroup(b)
         Sync()
     end
     b:Dropdown("Add a tracker", function() return "Pick one not in a group" end, function(_, root)
-        root:SetScrollMode(400)
+        local n = 0
+        for _, el in ipairs(DB.elements) do
+            if el.positioning ~= "grouped" then n = n + 1 end
+        end
+        ns.MenuColumns(root, n)
         local any
         for _, el in ipairs(DB.elements) do
             if el.positioning ~= "grouped" then
@@ -1131,8 +1201,13 @@ local function PaintList()
             row.icon:Hide()
             row.name:SetPoint("LEFT", 26, 0)
             row.name:SetText(e.g.name)
-            row.name:SetTextColor(1, 0.70, 0.36)
-            row.tag:SetText(e.count)
+            -- off groups go grey like off trackers
+            if e.g.enabled then
+                row.name:SetTextColor(1, 0.70, 0.36)
+            else
+                row.name:SetTextColor(unpack(UI.textDim))
+            end
+            row.tag:SetText(e.count .. (e.g.enabled and "" or ", off"))
         elseif e.kind == "head" then
             row.on = false
             row.icon:Hide()

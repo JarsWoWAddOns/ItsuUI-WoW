@@ -833,11 +833,13 @@ local function UpdateReticle()
         end
     end
     reticle.halo:SetShown(ns.db.reticle and has)
-    reticle.pill:ClearAllPoints()
-    reticle.pill:SetPoint("TOP", reticle, "BOTTOM", 0, -(ns.db.promptGap or 30))
+    -- reticle.pill:ClearAllPoints()
+    -- reticle.pill:SetPoint("TOP", reticle, "BOTTOM", 0, -(ns.db.promptGap or 30))
+    reticle.label:ClearAllPoints()
+    reticle.label:SetPoint("CENTER", reticle, "BOTTOM", 0, -((ns.db.promptGap or 30) + 19))
     if has then
+        -- the name can be secret now, so no measuring. the pill hangs off the label instead
         reticle.label:SetFormattedText("%s  %s", Glyph("PAD3"), UnitName("softinteract") or "Interact")
-        reticle.pill:SetWidth(reticle.label:GetStringWidth() + 32)
         reticle.pill:Show()
     else
         reticle.label:SetText("")
@@ -862,15 +864,15 @@ local function CreateReticle()
     f.halo:SetSize(40, 40)
     f.halo:SetPoint("CENTER")
     f.pill = CreateFrame("Frame", nil, f)
-    f.pill:SetSize(120, 38)
-    -- f.pill:SetPoint("TOP", f, "BOTTOM", 0, -12)
-    f.pill:SetPoint("TOP", f, "BOTTOM", 0, -30) -- UpdateReticle moves it to the saved gap
+    f.pill:SetHeight(38)
     jf.Glass(f.pill, 0.72, "pill")
     f.pill:Hide()
     f.label = f.pill:CreateFontString(nil, "OVERLAY")
     f.label:SetFont(jf.GetFont(), 17, "")
     f.label:SetTextColor(0.96, 0.96, 0.97)
-    f.label:SetPoint("CENTER", 0, 0)
+    f.label:SetPoint("CENTER", f, "BOTTOM", 0, -49) -- UpdateReticle moves it to the saved gap
+    f.pill:SetPoint("LEFT", f.label, "LEFT", -16, 0)
+    f.pill:SetPoint("RIGHT", f.label, "RIGHT", 16, 0)
     return f
 end
 

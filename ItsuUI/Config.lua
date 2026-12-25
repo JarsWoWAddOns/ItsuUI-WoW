@@ -461,10 +461,20 @@ function ns.NewBuilder(parent, width)
 end
 
 -------------------------------------------------------------------------------
--- Shared menu helper, long media lists need to scroll
+-- Shared menu helpers
 -------------------------------------------------------------------------------
+-- long lists go into columns. blizzards scroll mode reads its scrollbar size, which 12.1.7
+-- hands our (tainted) menus as a secret, so open and close both error
+function ns.MenuColumns(root, count)
+    local cols = math.ceil(count / 18)
+    if cols > 1 and root.SetGridMode and MenuConstants and MenuConstants.VerticalGridDirection then
+        root:SetGridMode(MenuConstants.VerticalGridDirection, cols, 10)
+    end
+end
+
 function ns.BuildMediaMenu(root, mediaType, get, set)
-    root:SetScrollMode(400)
+    -- root:SetScrollMode(400)
+    ns.MenuColumns(root, #ns.LSM:List(mediaType))
     for _, name in ipairs(ns.LSM:List(mediaType)) do
         root:CreateRadio(name,
             function() return get() == name end,
@@ -1311,6 +1321,8 @@ end, "Tools")
 -- Minimap button
 -------------------------------------------------------------------------------
 local function PositionIcon(icon, angle)
+    -- square minimap module puts it on the map edge instead
+    if ns.SquareMinimapIcon then return ns.SquareMinimapIcon(icon, angle) end
     local radius = Minimap:GetWidth() / 2 + 5
     icon:ClearAllPoints()
     icon:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
@@ -1331,6 +1343,13 @@ local function QuickMenu(_, root)
         end)
     else
         local off = root:CreateButton("Prog Auras (turned off)")
+        off:SetEnabled(false)
+    end
+    -- retail only, forever has no caFiles so nothing shows there
+    if ns.OpenClassAction then
+        root:CreateButton("ClassAction", ns.OpenClassAction)
+    elseif ns.caFiles then
+        local off = root:CreateButton("ClassAction (turned off)")
         off:SetEnabled(false)
     end
     root:CreateButton("Options", function() ns.ToggleConfig() end)

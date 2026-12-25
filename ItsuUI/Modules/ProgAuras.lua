@@ -85,9 +85,11 @@ local DEFAULT_ELEMENT = {
 
 local DEFAULT_GROUP = {
     name = "Group",
+    enabled = true,     -- off hides every member
     position = { point = "CENTER", x = 0, y = -120 },
     layout = "horizontal",
     spacing = 4,
+    loadConditions = {}, -- class / spec / talent only, on top of each member's own
 }
 
 -------------------------------------------------------------------------------
@@ -153,13 +155,30 @@ end
 -------------------------------------------------------------------------------
 -- load conditions
 -------------------------------------------------------------------------------
-local function ShouldLoad(el)
-    if not el.enabled then return false end
-    local lc = el.loadConditions
+local function ClassSpecTalent(lc)
     if lc.class and select(2, UnitClass("player")) ~= lc.class then return false end
     if lc.specIndex and C_SpecializationInfo.GetSpecialization() ~= lc.specIndex then return false end
     if lc.talentSpellId and lc.talentSpellId > 0 and not C_SpellBook.IsSpellKnown(lc.talentSpellId) then return false end
-    if lc.inCombat ~= nil and (UnitAffectingCombat("player") and true or false) ~= lc.inCombat then return false end
+    return true
+end
+
+local function ShouldLoad(el)
+    if not el.enabled then return false end
+    local lc = el.loadConditions
+    -- if lc.class and select(2, UnitClass("player")) ~= lc.class then return false end
+    -- if lc.specIndex and C_SpecializationInfo.GetSpecialization() ~= lc.specIndex then return false end
+    -- if lc.talentSpellId and lc.talentSpellId > 0 and not C_SpellBook.IsSpellKnown(lc.talentSpellId) then return false end
+    if not ClassSpecTalent(lc) then return false end
+    -- the group has to pass too
+    if el.positioning == "grouped" then
+        local g = FindGroup(el.groupId)
+        -- if g and g.loadConditions and not ClassSpecTalent(g.loadConditions) then return false end
+        if g and (not g.enabled or (g.loadConditions and not ClassSpecTalent(g.loadConditions))) then return false end
+    end
+    -- if lc.inCombat ~= nil and (UnitAffectingCombat("player") and true or false) ~= lc.inCombat then return false end
+    -- unlocked skips the combat check so combat only auras (and their groups) can still be dragged
+    if lc.inCombat ~= nil and not ns.db.general.unlocked
+        and (UnitAffectingCombat("player") and true or false) ~= lc.inCombat then return false end
     if lc.inGroup == "solo" and IsInGroup() then return false end
     if lc.inGroup == "group" and (not IsInGroup() or IsInRaid()) then return false end
     if lc.inGroup == "raid" and not IsInRaid() then return false end

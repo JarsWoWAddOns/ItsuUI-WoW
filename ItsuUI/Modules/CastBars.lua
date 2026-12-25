@@ -1,4 +1,4 @@
--- Itsu:UI: player + target cast bars
+-- Itsu:UI: player + target cast bars. thin (spell name over a hairline bar) or the old boxed look
 
 local _, ns = ...
 
@@ -6,53 +6,31 @@ ns.RegisterModule("cast", "Cast Bars", function()
 
 local playerCastbar, targetCastbar
 local JarsCastbarDB = ns.db.cast
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+local GAP = 3
+local LABEL = { player = "Player Cast Bar", target = "Target Cast Bar" }
+local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+-- per bar settings, the old flat keys (playerY, targetY, width) seed them once
+local BAR_DEFAULTS = { x = 0, thinH = 6, boxH = 24, textSize = 12, icon = true, time = true }
+local OLD_Y = { player = -200, target = -135 }
 
 local function InitDB()
-    JarsCastbarDB.playerY = JarsCastbarDB.playerY or -200
-    JarsCastbarDB.width = JarsCastbarDB.width or 200
-    JarsCastbarDB.targetY = JarsCastbarDB.targetY or -135
     if JarsCastbarDB.showTarget == nil then JarsCastbarDB.showTarget = true end
-end
-
--- Update player castbar position
-local function UpdatePlayerPosition(yPos)
-    JarsCastbarDB.playerY = yPos
-    if playerCastbar then
-        playerCastbar:ClearAllPoints()
-        playerCastbar:SetPoint("TOP", UIParent, "CENTER", 0, yPos)
+    JarsCastbarDB.style = JarsCastbarDB.style or "thin"
+    for key, y in pairs(OLD_Y) do
+        local s = JarsCastbarDB[key] or {}
+        JarsCastbarDB[key] = s
+        if s.y == nil then s.y = JarsCastbarDB[key .. "Y"] or y end
+        if s.width == nil then s.width = JarsCastbarDB.width or 200 end
+        for k, v in pairs(BAR_DEFAULTS) do
+            if s[k] == nil then s[k] = v end
+        end
     end
 end
 
--- Update target castbar position
-local function UpdateTargetPosition(yPos)
-    JarsCastbarDB.targetY = yPos
-    if targetCastbar then
-        targetCastbar:ClearAllPoints()
-        targetCastbar:SetPoint("TOP", UIParent, "CENTER", 0, yPos)
-    end
-end
-
--- Update castbar width
-local function UpdateWidth(width)
-    JarsCastbarDB.width = width
-    if playerCastbar then
-        playerCastbar:SetWidth(width)
-        playerCastbar.Bar:SetWidth(width - 4)
-    end
-    if targetCastbar then
-        targetCastbar:SetWidth(width)
-        targetCastbar.Bar:SetWidth(width - 4)
-    end
-end
-
--- texture + font come from the shared settings
-local function ApplyMedia()
-    local texture, font = ns.GetTexture(), ns.GetFont()
-    for _, bar in ipairs({ playerCastbar, targetCastbar }) do
-        bar.Bar:SetStatusBarTexture(texture)
-        bar.Text:SetFont(font, 12, "OUTLINE")
-        bar.Time:SetFont(font, 12, "OUTLINE")
-    end
+local function Thin()
+    return JarsCastbarDB.style == "thin"
 end
 
 -- remaining time as "2.3", same as the old string.format
@@ -75,69 +53,48 @@ local function AddEdges(f)
     edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
 end
 
--- Create a castbar frame
 local function CreateCastbar(unit)
     local frame = CreateFrame("Frame", "JarsCastbar_" .. unit, UIParent)
-    frame:SetSize(JarsCastbarDB.width, 24)
     frame:SetFrameStrata("MEDIUM")
-    
-    -- Background
+    frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
+
+    -- boxed look only
     frame.Bg = frame:CreateTexture(nil, "BACKGROUND")
     frame.Bg:SetAllPoints()
     frame.Bg:SetColorTexture(0, 0, 0, 0.7)
-    
-    -- Border
-    -- frame.Border = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    -- frame.Border:SetAllPoints()
-    -- frame.Border:SetBackdrop({
-    --     edgeFile = "Interface\\Buttons\\WHITE8X8",
-    --     edgeSize = 1,
-    -- })
-    -- frame.Border:SetBackdropBorderColor(0, 0, 0, 1)
     -- plain 1px edges, the backdrop template's OnSizeChanged did math on a secret width
     frame.Border = CreateFrame("Frame", nil, frame)
     frame.Border:SetAllPoints()
     AddEdges(frame.Border)
 
-    -- Status bar
-    local texturePath = ns.GetTexture()
     frame.Bar = CreateFrame("StatusBar", nil, frame)
-    frame.Bar:SetPoint("TOPLEFT", 2, -2)
-    frame.Bar:SetPoint("BOTTOMRIGHT", -2, 2)
-    frame.Bar:SetStatusBarTexture(texturePath)
     frame.Bar:SetMinMaxValues(0, 1)
     frame.Bar:SetValue(0)
-    
-    -- Spell name text
-    local fontPath = ns.GetFont()
+    -- faint track behind the thin bar, same as the hairline unit frames
+    frame.Bar.bg = frame.Bar:CreateTexture(nil, "BACKGROUND")
+    frame.Bar.bg:SetAllPoints()
+    frame.Bar.bg:SetTexture(FLAT)
+    frame.Bar.bg:SetVertexColor(1, 1, 1, 0.08)
+
     frame.Text = frame.Bar:CreateFontString(nil, "OVERLAY")
-    frame.Text:SetFont(fontPath, 12, "OUTLINE")
-    frame.Text:SetPoint("LEFT", frame.Bar, "LEFT", 4, 0)
+    frame.Text:SetWordWrap(false)
     frame.Text:SetTextColor(1, 1, 1)
-    
-    -- Time text
     frame.Time = frame.Bar:CreateFontString(nil, "OVERLAY")
-    frame.Time:SetFont(fontPath, 12, "OUTLINE")
-    frame.Time:SetPoint("RIGHT", frame.Bar, "RIGHT", -4, 0)
     frame.Time:SetTextColor(1, 1, 1)
-    
-    -- Spell icon
+
     frame.Icon = frame:CreateTexture(nil, "ARTWORK")
-    frame.Icon:SetSize(20, 20)
-    frame.Icon:SetPoint("RIGHT", frame, "LEFT", -4, 0)
     frame.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    
-    -- Icon border
     frame.IconBorder = CreateFrame("Frame", nil, frame)
     frame.IconBorder:SetPoint("TOPLEFT", frame.Icon, "TOPLEFT", -1, 1)
     frame.IconBorder:SetPoint("BOTTOMRIGHT", frame.Icon, "BOTTOMRIGHT", 1, -1)
     AddEdges(frame.IconBorder)
-    
-    -- Empower stage pips (markers)
+
+    -- empower stage pips, they stretch to the bar so height doesnt matter
     frame.stagePips = {}
     for i = 1, 4 do
         local pip = frame.Bar:CreateTexture(nil, "OVERLAY")
-        pip:SetSize(2, 24)
+        pip:SetWidth(2)
         pip:SetColorTexture(0, 0, 0, 0.8)
         pip:Hide()
         frame.stagePips[i] = pip
@@ -158,6 +115,70 @@ local function CreateCastbar(unit)
     frame.stagePcts = nil
 
     return frame
+end
+
+-- thin: name + time on a row above the bar. player reads left to right, target is mirrored
+local function Layout(f)
+    local s, thin, mirror = JarsCastbarDB[f.unit], Thin(), f.unit == "target"
+    local h = thin and s.thinH or s.boxH
+    local row = s.textSize + 2
+    local tex = (thin and not JarsCastbarDB.sharedTexture) and FLAT or ns.GetTexture()
+    local font = ns.GetFont()
+
+    f.Bar:SetStatusBarTexture(tex)
+    f.Bg:SetShown(not thin)
+    f.Border:SetShown(not thin)
+    f.Bar.bg:SetShown(thin)
+    for _, fs in ipairs({ f.Text, f.Time }) do
+        -- fs:SetFont(font, 12, "OUTLINE")
+        fs:SetFont(font, s.textSize, thin and "" or "OUTLINE")
+        fs:SetShadowColor(0, 0, 0, 1)
+        fs:SetShadowOffset(thin and 1 or 0, thin and -1 or 0)
+        fs:ClearAllPoints()
+    end
+    local nameW = s.width - (s.time and s.textSize * 3 or 0)
+
+    f.Bar:ClearAllPoints()
+    if thin then
+        f:SetSize(s.width, row + GAP + h)
+        f.Bar:SetPoint("BOTTOMLEFT")
+        f.Bar:SetPoint("BOTTOMRIGHT")
+        f.Bar:SetHeight(h)
+        local near, far = mirror and "RIGHT" or "LEFT", mirror and "LEFT" or "RIGHT"
+        f.Text:SetPoint("BOTTOM" .. near, f.Bar, "TOP" .. near, 0, GAP)
+        f.Time:SetPoint("BOTTOM" .. far, f.Bar, "TOP" .. far, 0, GAP)
+        f.Text:SetJustifyH(near)
+        f.Text:SetWidth(nameW)
+    else
+        f:SetSize(s.width, h)
+        f.Bar:SetPoint("TOPLEFT", 2, -2)
+        f.Bar:SetPoint("BOTTOMRIGHT", -2, 2)
+        f.Text:SetPoint("LEFT", f.Bar, "LEFT", 4, 0)
+        f.Time:SetPoint("RIGHT", f.Bar, "RIGHT", -4, 0)
+        f.Text:SetJustifyH("LEFT")
+        f.Text:SetWidth(nameW - 8)
+    end
+    f.Time:SetShown(s.time)
+
+    -- icon spans the whole bar, out on the side the name starts from
+    local size = thin and (row + GAP + h) or (h - 4)
+    f.Icon:SetSize(size, size)
+    f.Icon:ClearAllPoints()
+    if thin and mirror then
+        f.Icon:SetPoint("LEFT", f, "RIGHT", 6, 0)
+    else
+        f.Icon:SetPoint("RIGHT", f, "LEFT", thin and -6 or -4, 0)
+    end
+    f.Icon:SetShown(s.icon)
+    f.IconBorder:SetShown(s.icon)
+
+    f:ClearAllPoints()
+    f:SetPoint("TOP", UIParent, "CENTER", s.x, s.y)
+end
+
+local function LayoutAll()
+    Layout(playerCastbar)
+    Layout(targetCastbar)
 end
 
 local GREY = CreateColor(0.7, 0.7, 0.7)
@@ -229,6 +250,33 @@ local function ClearCast(self)
     end
 end
 
+-- while Unlock Frames is on an idle bar stays up as a dummy so it can be dragged
+local function WantsPreview(self)
+    return ns.db.general.unlocked and (self.unit == "player" or JarsCastbarDB.showTarget)
+end
+
+local function ShowPreview(self)
+    self.preview = true
+    self.timeBinding:SetEnabled(false)
+    self.Bar:SetMinMaxValues(0, 1)
+    self.Bar:SetValue(0.6)
+    self.Bar:SetStatusBarColor(CAST_COLOR:GetRGB())
+    self.Text:SetText(LABEL[self.unit])
+    self.Time:SetText("1.5")
+    self.Icon:SetTexture(QUESTION)
+    self:Show()
+end
+
+local function EndCast(self)
+    ClearCast(self)
+    if WantsPreview(self) then
+        ShowPreview(self)
+    else
+        self.preview = nil
+        self:Hide()
+    end
+end
+
 local function SetTimer(self, duration, direction)
     if not HasValue(duration) then return end
     self.duration = duration
@@ -237,12 +285,6 @@ local function SetTimer(self, duration, direction)
 end
 
 local function SetInterruptColor(self, notInterruptible, color)
-    -- self.Bar:SetStatusBarColor(1.0, 0.7, 0.0)
-    -- pcall(function()
-    --     if notInterruptible then
-    --         self.Bar:SetStatusBarColor(0.7, 0.7, 0.7)
-    --     end
-    -- end)
     -- can be nil sometimes, api wants a real bool
     if not issecretvalue(notInterruptible) then
         notInterruptible = notInterruptible and true or false
@@ -283,7 +325,7 @@ local function StartCast(self)
     else
         name, text, texture, _, _, _, notInterruptible, _, isEmpowered, numStages, castBarID = UnitChannelInfo(unit)
         if not HasValue(name) then
-            self:Hide()
+            EndCast(self)
             return
         end
         if isEmpowered then
@@ -297,11 +339,12 @@ local function StartCast(self)
     end
 
     if not HasValue(duration) then
-        ClearCast(self)
-        self:Hide()
+        EndCast(self)
         return
     end
 
+    self.preview = nil
+    self.timeBinding:SetEnabled(true)
     self.castBarID = castBarID
     SetTimer(self, duration, direction)
     self.Text:SetText(text)
@@ -321,8 +364,8 @@ local function StartCast(self)
     end
 end
 
--- Update castbar
 local function OnUpdate(self)
+    if self.preview then return end
     if not self.casting and not self.channeling and not self.empowering then
         self:Hide()
         return
@@ -345,7 +388,6 @@ local function OnUpdate(self)
     end
 end
 
--- Castbar event handlers
 local function OnEvent(self, event, unit, ...)
     if unit ~= self.unit then return end
 
@@ -364,8 +406,7 @@ local function OnEvent(self, event, unit, ...)
         if (self.channeling or self.empowering) and event ~= "UNIT_SPELLCAST_CHANNEL_STOP" and event ~= "UNIT_SPELLCAST_EMPOWER_STOP" then
             if HasValue(UnitChannelInfo(unit)) then return end
         end
-        ClearCast(self)
-        self:Hide()
+        EndCast(self)
 
     elseif event == "UNIT_SPELLCAST_DELAYED" then
         if self.casting and IsOurCast(self, castBarID) then
@@ -390,15 +431,25 @@ local function OnEvent(self, event, unit, ...)
     end
 end
 
--- Create player castbar
+-- dragged spot saved as TOP off screen center, same anchor the sliders use
+local function AddDrag(f)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local s = JarsCastbarDB[self.unit]
+        local cx = (self:GetLeft() + self:GetRight()) / 2
+        local ux, uy = UIParent:GetCenter()
+        s.x = math.floor(cx - ux + 0.5)
+        s.y = math.floor(self:GetTop() - uy + 0.5)
+        Layout(self)
+    end)
+    ns.AddDragTab(f, LABEL[f.unit], function() return f.unit == "player" or JarsCastbarDB.showTarget end)
+end
+
 local function CreatePlayerCastbar()
     playerCastbar = CreateCastbar("player")
-    playerCastbar:SetPoint("TOP", UIParent, "CENTER", 0, JarsCastbarDB.playerY)
-
     playerCastbar:SetScript("OnUpdate", OnUpdate)
     playerCastbar:SetScript("OnEvent", OnEvent)
     RegisterCastEvents(playerCastbar, "player")
-
     playerCastbar:Hide()
 end
 
@@ -407,11 +458,8 @@ local function RegisterTargetEvents()
     RegisterCastEvents(targetCastbar, "target")
 end
 
--- Create target castbar
 local function CreateTargetCastbar()
     targetCastbar = CreateCastbar("target")
-    targetCastbar:SetPoint("TOP", UIParent, "CENTER", 0, JarsCastbarDB.targetY)
-
     targetCastbar:SetScript("OnUpdate", OnUpdate)
     targetCastbar:SetScript("OnEvent", function(self, event, ...)
         if event == "PLAYER_TARGET_CHANGED" then
@@ -447,7 +495,6 @@ local function SetBlizzardTargetBarHidden(hide)
     end
 end
 
--- Toggle target castbar
 local function ToggleTargetCastbar(show)
     JarsCastbarDB.showTarget = show
     if not targetCastbar then return end
@@ -459,18 +506,27 @@ local function ToggleTargetCastbar(show)
     else
         targetCastbar:UnregisterAllEvents()
         ClearCast(targetCastbar)
+        targetCastbar.preview = nil
         targetCastbar:Hide()
         SetBlizzardTargetBarHidden(false)
     end
+    ns.SyncDragTabs()
 end
 
--- Hide Blizzard cast bars
+-- unlock flipped: idle bars turn into dummies or go away
+local function SyncPreview()
+    for _, f in ipairs({ playerCastbar, targetCastbar }) do
+        if not (f.casting or f.channeling or f.empowering) and (f.preview or WantsPreview(f)) then
+            EndCast(f)
+        end
+    end
+end
+
 local function HideBlizzardCastbars()
     -- oUF way, edit mode still shows it but it hides again on exit
     if PlayerCastingBarFrame then
         PlayerCastingBarFrame:UnregisterAllEvents()
         PlayerCastingBarFrame:Hide()
-        -- PlayerCastingBarFrame:SetAlpha(0)
     end
 
     if JarsCastbarDB.showTarget then
@@ -479,28 +535,49 @@ local function HideBlizzardCastbars()
 end
 
 ns.RegisterPanel(40.5, "Cast Bars", function(b)
-    b:Header("Player")
-    b:Slider("Vertical Position", -500, 500, 5,
-        function() return JarsCastbarDB.playerY end,
-        UpdatePlayerPosition)
+    b:Header("Look")
+    b:Toggle("Style", { { "Thin", "thin" }, { "Boxed", "boxed" } },
+        function() return JarsCastbarDB.style end,
+        function(v) JarsCastbarDB.style = v; LayoutAll(); b:Refresh() end)
+    b:Check("Use the shared bar texture on the thin style",
+        function() return JarsCastbarDB.sharedTexture end,
+        function(v) JarsCastbarDB.sharedTexture = v; LayoutAll() end)
+    b:Note("Thin puts the spell name above the bar, left side for you and right side for your target. Bar height is kept per style. Turn on Unlock Frames in General to drag the bars.")
 
-    b:Header("Target")
-    b:Check("Show Target Cast Bar  (replaces Blizzard's)",
-        function() return JarsCastbarDB.showTarget end,
-        ToggleTargetCastbar)
-    b:Slider("Vertical Position", -500, 500, 5,
-        function() return JarsCastbarDB.targetY end,
-        UpdateTargetPosition)
+    for _, key in ipairs({ "player", "target" }) do
+        -- looked up every time, reset swaps the table out
+        local function S() return JarsCastbarDB[key] end
+        local f = key == "player" and playerCastbar or targetCastbar
+        local function Opt(k)
+            return function() return S()[k] end, function(v) S()[k] = v; Layout(f) end
+        end
+        b:Header(key == "player" and "Player" or "Target")
+        if key == "target" then
+            b:Check("Show Target Cast Bar  (replaces Blizzard's)",
+                function() return JarsCastbarDB.showTarget end,
+                ToggleTargetCastbar)
+        end
+        b:Slider("Width", 100, 600, 10, Opt("width"))
+        b:Slider("Bar Height", 2, 40, 1,
+            function() return Thin() and S().thinH or S().boxH end,
+            function(v)
+                if Thin() then S().thinH = v else S().boxH = v end
+                Layout(f)
+            end)
+        b:Slider("Text Size", 8, 20, 1, Opt("textSize"))
+        b:Slider("Left / Right", -1000, 1000, 1, Opt("x"))
+        b:Slider("Up / Down", -600, 600, 1, Opt("y"))
+        b:Check("Show the spell icon", Opt("icon"))
+        b:Check("Show the time left", Opt("time"))
+    end
 
-    b:Header("Both")
-    b:Slider("Width", 150, 600, 10,
-        function() return JarsCastbarDB.width end,
-        UpdateWidth)
     b:Buttons({ { "Reset to Defaults", function()
-        UpdatePlayerPosition(-200)
-        UpdateTargetPosition(-135)
-        UpdateWidth(200)
+        for _, k in ipairs({ "player", "target", "style", "sharedTexture", "playerY", "targetY", "width" }) do
+            JarsCastbarDB[k] = nil
+        end
+        InitDB()
         ToggleTargetCastbar(true)
+        LayoutAll()
         b:Refresh()
     end, 160 } })
 end, "Unit Frames")
@@ -512,11 +589,19 @@ SlashCmdList["JARSCASTBAR"] = function() ns.OpenConfig("Cast Bars") end
 InitDB()
 CreatePlayerCastbar()
 CreateTargetCastbar()
-ApplyMedia()
-ns.OnShared(ApplyMedia)
+AddDrag(playerCastbar)
+AddDrag(targetCastbar)
+LayoutAll()
+ns.OnShared(function()
+    LayoutAll()
+    SyncPreview()
+end)
 
 local initFrame = CreateFrame("Frame")
 initFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-initFrame:SetScript("OnEvent", HideBlizzardCastbars)
+initFrame:SetScript("OnEvent", function()
+    HideBlizzardCastbars()
+    SyncPreview()
+end)
 
 end)

@@ -91,7 +91,10 @@ if DB.hotSpacing > 20 then DB.hotSpacing = 4 end
 ns.char.raid = ns.char.raid or {}
 local CDB = ns.char.raid
 CDB.hots = CDB.hots or {}
-for s = 1, 4 do
+-- 2 to 6 slots, spells in the ones past the count are kept, just not shown
+local MAX_HOTS = 6
+CDB.hotCount = CDB.hotCount or 4
+for s = 1, MAX_HOTS do
     CDB.hots[s] = CDB.hots[s] or { spells = {} }
     -- always my own casts now
     CDB.hots[s].mine = nil
@@ -237,7 +240,7 @@ end
 do
     local ok = {}
     for _, e in ipairs(PickList()) do ok[e.id] = true end
-    for s = 1, 4 do
+    for s = 1, MAX_HOTS do
         local keep = {}
         for _, id in ipairs(CDB.hots[s].spells) do
             if ok[id] then keep[#keep + 1] = id end
@@ -355,12 +358,17 @@ local function SetName(f, name)
     end
 end
 
--- 4 icons spread across the middle. old one centered with the unsqueezed width so
--- the row slid right once it didnt fit
+-- hotCount icons spread evenly across the middle, gap squeezes down if they dont fit
+-- local function HotSpot(s)
+--     local size, gap = DB.hotSize, DB.hotSpacing
+--     if 4 * size + 3 * gap > DB.width then gap = math.max(0, (DB.width - 4 * size) / 3) end
+--     local total = 4 * size + 3 * gap
+--     return size, -total / 2 + size / 2 + (s - 1) * (size + gap)
+-- end
 local function HotSpot(s)
-    local size, gap = DB.hotSize, DB.hotSpacing
-    if 4 * size + 3 * gap > DB.width then gap = math.max(0, (DB.width - 4 * size) / 3) end
-    local total = 4 * size + 3 * gap
+    local n, size, gap = CDB.hotCount, DB.hotSize, DB.hotSpacing
+    if n * size + (n - 1) * gap > DB.width then gap = math.max(0, (DB.width - n * size) / (n - 1)) end
+    local total = n * size + (n - 1) * gap
     return size, -total / 2 + size / 2 + (s - 1) * (size + gap)
 end
 
@@ -382,6 +390,10 @@ local function HotSet(s)
     local set = {}
     for _, id in ipairs(CDB.hots[s].spells) do set[id] = true end
     return set
+end
+
+local function HotOn(s)
+    return s <= CDB.hotCount and #CDB.hots[s].spells > 0
 end
 
 -------------------------------------------------------------------------------
@@ -455,10 +467,16 @@ local function StyleBorder(f, btn, glow)
     end
     if glow then
         btn:SetFrameLevel(btn:GetFrameLevel() + 1)
-        local tex = btn:CreateTexture(nil, "ARTWORK")
+        -- local tex = btn:CreateTexture(nil, "ARTWORK")
+        -- tex:SetAlpha(0.15)
+        -- the container sets the texture's own alpha from the color map, so 0.15 on the
+        -- texture got stomped and the frame went solid. the holder's alpha sticks
+        local holder = CreateFrame("Frame", nil, btn)
+        holder:SetAllPoints()
+        holder:SetAlpha(0.15)
+        local tex = holder:CreateTexture(nil, "ARTWORK")
         tex:SetAllPoints()
         tex:SetColorTexture(1, 1, 1, 1)
-        tex:SetAlpha(0.15)
         btn:AddDispelTypeTexture(tex, { style = style, showWhenHarmful = true, customDispelColorMap = BORDER_COLORS })
     end
 end
@@ -475,11 +493,11 @@ end
 
 -- only re-push config when something changed, its all secure-ish container calls
 local function Sig(f)
-    local t = { tostring(f.mine), DB.width, DB.border, DB.hotSize, DB.hotSpacing }
+    local t = { tostring(f.mine), DB.width, DB.border, DB.hotSize, DB.hotSpacing, CDB.hotCount }
     for _, c in ipairs(SlotList(f)) do
         t[#t + 1] = table.concat({ tostring(c.on), c.pos, c.count, c.filter, c.size }, ",")
     end
-    for s = 1, 4 do
+    for s = 1, MAX_HOTS do
         t[#t + 1] = table.concat(CDB.hots[s].spells, ",")
     end
     return table.concat(t, ";")
@@ -519,7 +537,7 @@ local function BuildAuras(f, boss)
 
     if boss then return end
     f.hots = {}
-    for s = 1, 4 do
+    for s = 1, MAX_HOTS do
         f.hots[s] = sb:AddAuraSlot("hot" .. s, HotFilter(), {
             candidateFilters = { includeSpellIDs = HotSet(s) },
             initializeFrame = function(btn)
@@ -527,7 +545,7 @@ local function BuildAuras(f, boss)
                 PlaceHot(f, s, btn)
             end,
         })
-        sb:SetAuraSlotEnabled("hot" .. s, #CDB.hots[s].spells > 0)
+        sb:SetAuraSlotEnabled("hot" .. s, HotOn(s))
     end
     f.sig = Sig(f)
 end
@@ -551,11 +569,11 @@ local function ApplyAuras(f)
     end
     for _, e in ipairs(f.dispelEdges) do SizeEdges(e, DB.border) end
     if not f.hots then return end
-    for s = 1, 4 do
+    for s = 1, MAX_HOTS do
         local key = "hot" .. s
         f.slotBox:SetAuraSlotFilterString(key, HotFilter())
         f.slotBox:SetAuraSlotCandidateFilters(key, { includeSpellIDs = HotSet(s) })
-        f.slotBox:SetAuraSlotEnabled(key, #CDB.hots[s].spells > 0)
+        f.slotBox:SetAuraSlotEnabled(key, HotOn(s))
         PlaceHot(f, s, f.hots[s])
     end
 end
@@ -701,7 +719,7 @@ local function Decorate(f, kind)
 
     if kind == "test" then
         f.fake = {}
-        for s = 1, 4 do
+        for s = 1, MAX_HOTS do
             local t = f.hp:CreateTexture(nil, "OVERLAY", nil, 2)
             t:SetTexCoord(0.1, 0.9, 0.1, 0.9)
             t:Hide()
@@ -915,8 +933,8 @@ local function FakeFill(f, i, n)
     f.pct:SetText(hp .. "%")
     Color(f, cls)
     Role(f, role)
-    for s = 1, 4 do
-        local id, t = CDB.hots[s].spells[1], f.fake[s]
+    for s = 1, MAX_HOTS do
+        local id, t = s <= CDB.hotCount and CDB.hots[s].spells[1], f.fake[s]
         if id then
             t:SetTexture(C_Spell.GetSpellTexture(id))
             PlaceHot(f, s, t)
@@ -1127,6 +1145,9 @@ ns.RegisterPanel(45.1, "Frames", function(b)
     b:Header("Position")
     b:Check("Unlock frames", function() return ns.db.general.unlocked end, function(v)
         ns.db.general.unlocked = v
+        -- ns.SyncDragTabs()
+        -- same as the main unlock box, prog auras recheck their loads off this
+        ns.ApplyShared()
         ns.SyncDragTabs()
     end)
     b:Note("Drag the + Raid Frames tab. The frames grow right and down from there.")
@@ -1272,35 +1293,49 @@ local function AddSearch(dd, root)
         if eb:GetText() ~= searchQ then eb:SetText(searchQ) end
         if searchTyping then
             searchTyping = false
-            eb:SetFocus()
-            eb:SetCursorPosition(#searchQ)
+            -- row isnt shown yet when this runs so focus wont stick, wait a frame
+            -- eb:SetFocus()
+            -- eb:SetCursorPosition(#searchQ)
+            C_Timer.After(0, function()
+                if eb.dd ~= dd or not eb:IsVisible() then return end
+                eb:SetFocus()
+                eb:SetCursorPosition(#searchQ)
+            end)
         end
     end)
     return eb.dd == dd and searchQ:lower() or ""
 end
 
 ns.RegisterPanel(45.3, "HoT Slots", function(b)
-    b:Text("Four slots across the middle of each frame: [1] [2] [3] [4]. Tick which buffs light up each slot.")
+    b:Text("2 to 6 slots spaced evenly across the middle of each frame: [1] [2] [3] [4]. Tick which buffs light up each slot.")
     b:Note("Saved per character. Only your class's buffs are listed and only your own casts show up. They're the buff's spell ID, which isn't always the one you cast (Renewing Mist casts 115151, the buff is 119611).")
 
     local function HotsChanged()
         QueueAuras()
         if testN then DrawTests() end
     end
+    b:Slider("Number of slots", 2, MAX_HOTS, 1, function() return CDB.hotCount end, function(v)
+        CDB.hotCount = v
+        HotsChanged()
+        b:Refresh()
+    end)
     b:Slider("Icon size", 8, 30, 1, Opt("hotSize", HotsChanged))
     b:Slider("Gap between icons", 0, 20, 1, Opt("hotSpacing", HotsChanged))
     b:Note("The row never gets wider than the frame, a big gap just squeezes back to fit.")
 
-    for s = 1, 4 do
+    local parts, ends = {}, {}
+    for s = 1, MAX_HOTS do
         local hs = CDB.hots[s]
-        b:Header("Slot " .. s)
-        b:Dropdown("Buffs", function()
+        local head = b:Header("Slot " .. s)
+        local card = b.card
+        local drop = b:Dropdown("Buffs", function()
+            if s > CDB.hotCount then return "Not used, raise Number of slots" end
             if #hs.spells == 0 then return "Empty" end
             local names = {}
             for i, id in ipairs(hs.spells) do names[i] = SpellLabel(id) end
             return table.concat(names, ", ")
         end, function(dd, root)
-            root:SetScrollMode(400)
+            -- 12 buffs at most, no scroll needed (scroll mode errors in 12.1.7)
             local q = AddSearch(dd, root)
             for _, e in ipairs(PickList()) do
                 if q == "" or e.name:lower():find(q, 1, true) then
@@ -1313,12 +1348,24 @@ ns.RegisterPanel(45.3, "HoT Slots", function(b)
                 end
             end
         end)
-        b:Buttons({ { "Clear slot " .. s, function()
+        local clear = b:Buttons({ { "Clear slot " .. s, function()
             wipe(hs.spells)
             HotsChanged()
             b:Refresh()
         end, 140 } })
+        parts[s], ends[s] = { card, head, drop, clear }, b.y
     end
+    b:CloseCard()
+
+    -- only the slots in use get a card, theyre last on the page so it just gets shorter
+    local function ShowSlots()
+        for s, list in ipairs(parts) do
+            for _, p in ipairs(list) do p:SetShown(s <= CDB.hotCount) end
+        end
+        b.content:SetHeight(math.abs(ends[CDB.hotCount]) + 30)
+    end
+    b:OnRefresh(ShowSlots)
+    ShowSlots()
 end, GROUP)
 
 end)

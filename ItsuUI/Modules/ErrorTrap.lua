@@ -177,6 +177,8 @@ local function ClearErrors()
 end
 
 local function PositionIcon(icon, angle)
+    -- square minimap module puts it on the map edge instead
+    if ns.SquareMinimapIcon then return ns.SquareMinimapIcon(icon, angle) end
     local radius = Minimap:GetWidth() / 2 + 5
     icon:ClearAllPoints()
     icon:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)

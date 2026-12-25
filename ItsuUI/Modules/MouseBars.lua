@@ -27,6 +27,8 @@ local DEFAULTS = {
     grey = false,
     count = true,
     pickFrom = "kb",  -- picker shows: kb = Itsu:UI keyboard bars, all = blizz bars 1-8
+    showIn = "always", -- always, combat
+    hidden = false,    -- flipped by the show / hide key
 }
 for k, v in pairs(DEFAULTS) do
     if S[k] == nil then S[k] = v end
@@ -141,6 +143,50 @@ holder:SetFrameStrata("TOOLTIP")
 holder:SetSize(1, 1)
 holder:EnableMouse(false)
 
+-- shown = not hidden by the key, and in combat if it's combat only. the config page
+-- shows it anyway so you can see what you're tuning
+local inCombat = UnitAffectingCombat("player") and true or false
+local UpdateShown
+
+-- show / hide key. override binding, so not in combat
+local keyOwner = CreateFrame("Frame")
+local toggleBtn = CreateFrame("Button", "ItsuUIMouseBarsToggle", UIParent)
+toggleBtn:RegisterForClicks("AnyDown")
+toggleBtn:SetScript("OnClick", function()
+    S.hidden = not S.hidden
+    UpdateShown()
+end)
+local function BindKey()
+    if InCombatLockdown() then return end
+    ClearOverrideBindings(keyOwner)
+    if S.toggleKey then SetOverrideBindingClick(keyOwner, false, S.toggleKey, "ItsuUIMouseBarsToggle") end
+end
+
+-- next key (with any shift / ctrl / alt held) becomes the toggle key, escape keeps the old one
+local grab
+local function PickKey(done)
+    if InCombatLockdown() then return done() end
+    if not grab then
+        grab = CreateFrame("Frame", nil, UIParent)
+        grab:SetAllPoints()
+        grab:SetFrameStrata("TOOLTIP")
+        grab:EnableKeyboard(true)
+        grab:Hide()
+        grab:SetScript("OnKeyDown", function(self, key)
+            if key:match("^[LR]?SHIFT$") or key:match("^[LR]?CTRL$") or key:match("^[LR]?ALT$") or key:match("^[LR]?META$") then return end
+            if key ~= "ESCAPE" then
+                S.toggleKey = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
+                    .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
+                BindKey()
+            end
+            self:Hide()
+        end)
+        grab:SetScript("OnHide", function(self) if self.done then self.done() end end)
+    end
+    grab.done = done
+    grab:Show()
+end
+
 local icons = {}
 for i = 1, NUM do
     local b = CreateFrame("Frame", nil, holder)
@@ -169,15 +215,40 @@ for i = 1, NUM do
     b.count:SetShadowOffset(1, -1)
     b.count:SetShadowColor(0, 0, 0, 1)
 
-    -- proc: gold pulse. pressed / queued: steady white
+    -- pressed / queued: steady white. procs get it too, thicker and gold
     b.ring = Outline(b.over)
-    local pulse = b.ring:CreateAnimationGroup()
+    -- local pulse = b.ring:CreateAnimationGroup()
+    -- pulse:SetLooping("BOUNCE")
+    -- local a = pulse:CreateAnimation("Alpha")
+    -- a:SetFromAlpha(1)
+    -- a:SetToAlpha(0.3)
+    -- a:SetDuration(0.45)
+    -- b.pulse = pulse
+
+    -- proc: fat gold halo outside the icon + a flash over it, breathing.
+    -- frame level way up so it draws over the neighbours
+    b.fx = CreateFrame("Frame", nil, b)
+    b.fx:SetAllPoints()
+    b.fx:SetFrameLevel(b.over:GetFrameLevel() + 10)
+    b.halo = Outline(b.fx)
+    for _, e in ipairs(b.halo.edges) do e:SetBlendMode("ADD") end
+    b.halo:Show()
+    b.wash = b.fx:CreateTexture(nil, "ARTWORK")
+    b.wash:SetAllPoints()
+    b.wash:SetColorTexture(1, 0.85, 0.3, 0.5)
+    b.wash:SetBlendMode("ADD")
+    local pulse = b.fx:CreateAnimationGroup()
     pulse:SetLooping("BOUNCE")
     local a = pulse:CreateAnimation("Alpha")
     a:SetFromAlpha(1)
-    a:SetToAlpha(0.3)
-    a:SetDuration(0.45)
+    a:SetToAlpha(0.35)
+    a:SetDuration(0.35)
+    local sc = pulse:CreateAnimation("Scale")
+    sc:SetScaleFrom(1, 1)
+    sc:SetScaleTo(1.15, 1.15)
+    sc:SetDuration(0.35)
     b.pulse = pulse
+    b.fx:Hide()
 
     b.slot = 0
     b:Hide()
@@ -200,6 +271,11 @@ local function Restyle()
         b.cd:SetHideCountdownNumbers(not cdNum)
         b.count:SetShown(S.count)
         b.thick = t
+        local pad = math.max(3, math.floor(size / 4 + 0.5))
+        b.halo:ClearAllPoints()
+        b.halo:SetPoint("TOPLEFT", -pad, pad)
+        b.halo:SetPoint("BOTTOMRIGHT", pad, -pad)
+        b.halo:Set(pad, 1, 0.75, 0.1, 1)
         b.ringKind = nil
     end
     holder:SetSize(per * (size + GAP) - GAP, math.ceil(NUM / per) * (size + GAP) - GAP)
@@ -232,10 +308,11 @@ local function SetRing(b, kind)
     if b.ringKind == kind then return end
     b.ringKind = kind
     b.pulse:Stop()
-    b.ring:SetAlpha(1)
+    b.fx:Hide()
     if kind == "proc" then
-        b.ring:Set(b.thick, 1, 0.82, 0.25, 1)
+        b.ring:Set(b.thick + 1, 1, 0.82, 0.25, 1)
         b.ring:Show()
+        b.fx:Show()
         b.pulse:Play()
     elseif kind == "current" then
         b.ring:Set(b.thick, 1, 1, 1, 0.85)
@@ -304,6 +381,15 @@ local function Tick(b)
     b:Show()
 end
 
+UpdateShown = function()
+    local want = not S.hidden and (S.showIn ~= "combat" or inCombat or (picker and picker:IsVisible()) or false)
+    if want == holder:IsShown() then return end
+    holder:SetShown(want)
+    if want then
+        for _, b in ipairs(icons) do Tick(b) end
+    end
+end
+
 RefreshAll = function()
     for i, b in ipairs(icons) do
         b.slot = slots[i] or 0
@@ -338,10 +424,18 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED",
     "SELECTED_LOADOUT_CHANGED", "ACTIVE_COMBAT_CONFIG_CHANGED", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_UPDATE_COOLDOWN",
     "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW",
-    "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", "UPDATE_BONUS_ACTIONBAR" }) do
+    "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", "UPDATE_BONUS_ACTIONBAR", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
     ev:RegisterEvent(e)
 end
 ev:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+        inCombat = event == "PLAYER_REGEN_DISABLED"
+        UpdateShown()
+        -- a key picked or cleared right as combat started gets bound now
+        if not inCombat then BindKey() end
+        return
+    end
+    if event == "PLAYER_ENTERING_WORLD" then BindKey() end
     if event == "PLAYER_ENTERING_WORLD" or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED"
         or event == "TRAIT_CONFIG_UPDATED" or event == "SELECTED_LOADOUT_CHANGED" or event == "ACTIVE_COMBAT_CONFIG_CHANGED" then
         -- the picked loadout settles a frame after these
@@ -374,6 +468,7 @@ ev:SetScript("OnUpdate", function()
 end)
 
 Restyle()
+UpdateShown()
 
 -------------------------------------------------------------------------------
 -- config: pick slots off a copy of your bars
@@ -645,8 +740,12 @@ ns.RegisterPanel(20.4, "Mouse Bars", function(b)
     picker:SetScript("OnShow", function()
         LayoutPicker()
         PaintPicker()
+        UpdateShown()
     end)
-    picker:SetScript("OnHide", function() armed = nil end)
+    picker:SetScript("OnHide", function()
+        armed = nil
+        UpdateShown()
+    end)
 
     -- b:Text("On your mouse, left to right:")
     b:Text("On your mouse:")
@@ -685,6 +784,34 @@ ns.RegisterPanel(20.4, "Mouse Bars", function(b)
         for i = 1, NUM do slots[i] = 0 end
         Changed()
     end, 120 } })
+
+    b:Header("Show")
+    b:Toggle("Show", { { "Always", "always" }, { "In combat", "combat" } },
+        function() return S.showIn end,
+        function(v)
+            S.showIn = v
+            UpdateShown()
+        end)
+    local function KeyText() return S.toggleKey and GetBindingText(S.toggleKey) or "No key set" end
+    b:Text("Show / hide key", UI.text)
+    local keyRow
+    keyRow = b:Buttons({
+        { KeyText(), function()
+            keyRow.pick.label:SetText("Press a key...")
+            PickKey(function() keyRow.pick.label:SetText(KeyText()) end)
+        end, 200, key = "pick" },
+        { "Clear key", function()
+            if InCombatLockdown() then return end
+            S.toggleKey = nil
+            S.hidden = false
+            BindKey()
+            UpdateShown()
+            keyRow.pick.label:SetText(KeyText())
+        end, 120 },
+    })
+    b:OnRefresh(function() keyRow.pick.label:SetText(KeyText()) end)
+    keyRow:HookScript("OnHide", function() if grab then grab:Hide() end end)
+    b:Note("Click the key button, then press the key you want, Shift / Ctrl / Alt combos work. Esc keeps the old one. The key flips the bars off and on and it sticks through a reload. In combat only, the key still hides them in combat. They show while this page is open either way.")
 
     b:Header("Look")
     b:Slider("Icon size", 10, 48, 1, Look("size"))

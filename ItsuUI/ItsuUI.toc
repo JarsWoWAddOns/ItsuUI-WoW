@@ -5,7 +5,7 @@
 ## Version: 1.1
 ## SavedVariables: JarForeverDB, ItsuUIErrorsDB
 ## SavedVariablesPerCharacter: JarForeverCharDB
-## OptionalDeps: JarsErrorTrap, JarGrid, JarsAddonConfig, JarsBags, JarsCastbar, JarsG13Bars, JarsNPCChat, JarsResourceCounter, JarsTextures, juf, JarsFontChanger, JarStick, JarsMouseActionBars, JarsEasyTracker, JarsSpellIDTooltip, JarsRaid
+## OptionalDeps: JarsErrorTrap, JarGrid, JarsAddonConfig, JarsBags, JarsCastbar, JarsG13Bars, JarsNPCChat, JarsResourceCounter, JarsTextures, juf, JarsFontChanger, JarStick, JarsMouseActionBars, JarsEasyTracker, JarsSpellIDTooltip, JarsRaid, ClassAction
 
 # error trap goes first so it catches the rest
 Modules\ErrorTrap.lua
@@ -17,11 +17,14 @@ Libs\LibKeyBound-1.0\lib.xml
 
 Core.lua
 Config.lua
+Profiles.lua
 BarMode.lua
 Modules\Fonts.lua
 Modules\BestGearCore.lua
 Modules\ActionBars.lua
 Modules\UnitFrames.lua
+Modules\Totems.lua
+Modules\Nameplates.lua
 Modules\CastBars.lua
 Modules\Bags.lua
 Modules\NPCChat.lua
@@ -33,11 +36,23 @@ Modules\StanceBar.lua
 Modules\MouseBars.lua
 Modules\ProgAuras.lua
 Modules\ProgAuras\Window.lua
+Modules\ClassAction\Core.lua
+Modules\ClassAction\Data\Monk.lua
+Modules\ClassAction\Data\Priest.lua
+Modules\ClassAction\Data\Druid.lua
+Modules\ClassAction\Bars.lua
+Modules\ClassAction\Engine.lua
+Modules\ClassAction\Show.lua
+Modules\ClassAction\Options.lua
 Modules\TooltipIDs.lua
+Modules\Waypoint.lua
 Modules\RaidFrames.lua
 Modules\GameMenu.lua
+Modules\Minimap.lua
+Modules\Chat.lua
 Modules\Skins.lua
 Modules\Grid.lua
+Modules\CombatLog.lua
 Modules\Controller\JarStick.lua
 Modules\Controller\Interact.lua
 Modules\Controller\Book.lua

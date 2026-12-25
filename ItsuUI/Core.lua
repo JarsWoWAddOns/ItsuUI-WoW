@@ -414,6 +414,7 @@ ns.OLD_ADDONS = {
     progAuras  = "JarsEasyTracker",
     tooltipIds = "JarsSpellIDTooltip",
     raid       = "JarsRaid",
+    classAction = "ClassAction",
 }
 local OLD_NO_MODULE = { "JarsAddonConfig", "JarsTextures", "JarsErrorTrap" }
 
@@ -511,6 +512,10 @@ local function InitDB()
     if db.modules.mouseBars == nil then db.modules.mouseBars = false end
     if db.modules.progAuras == nil then db.modules.progAuras = false end
     if db.modules.raid == nil then db.modules.raid = false end
+    if db.modules.classAction == nil then db.modules.classAction = false end
+    -- minimap + chat take over blizzard frames, opt in
+    if db.modules.minimap == nil then db.modules.minimap = false end
+    if db.modules.chat == nil then db.modules.chat = false end
     for _, key in ipairs({ "unitFrames", "bars", "cast", "bags", "npc", "rc", "grid", "xp", "gameMenu", "stance", "controller", "quests" }) do
         db[key] = db[key] or {}
     end

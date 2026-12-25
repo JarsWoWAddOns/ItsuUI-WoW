@@ -234,27 +234,33 @@ end
 ---------------------------------------------------------------------------
 -- Bubble auto-sizing
 ---------------------------------------------------------------------------
+local function Measured(v, fallback)
+    if v == nil or issecretvalue(v) then return fallback end
+    return tonumber(v) or fallback
+end
+
 local function ResizeBubble()
     -- Measure body text at max width
     bodyText:SetWidth(BUBBLE_MAX_WIDTH - (BUBBLE_PADDING * 2))
     bodyText:SetText(bodyText:GetText() or "")
 
-    local rawWidth = bodyText:GetStringWidth()
-    if rawWidth then rawWidth = tonumber(rawWidth) else rawWidth = 0 end
+    -- some npc text comes back secret (dungeon exit guy) so the sizes can be too.
+    -- secret = no math on it, fall back to max width and a guess for height
+    -- local rawWidth = bodyText:GetStringWidth()
+    -- if rawWidth then rawWidth = tonumber(rawWidth) else rawWidth = 0 end
+    local rawWidth = Measured(bodyText:GetStringWidth(), BUBBLE_MAX_WIDTH)
     local contentWidth = math.min(rawWidth + (BUBBLE_PADDING * 2) + 4, BUBBLE_MAX_WIDTH)
     contentWidth = math.max(contentWidth, BUBBLE_MIN_WIDTH)
 
     -- Re-wrap at chosen width
     bodyText:SetWidth(contentWidth - (BUBBLE_PADDING * 2))
 
-    local titleHeight = titleText:GetStringHeight() or 0
-    if titleHeight then titleHeight = tonumber(titleHeight) else titleHeight = 0 end
-    titleHeight = titleHeight + 10
+    local titleHeight = Measured(titleText:GetStringHeight(), 16) + 10
+    local bodyHeight = Measured(bodyText:GetStringHeight(), 120)
 
-    local bodyHeight = bodyText:GetStringHeight() or 0
-    if bodyHeight then bodyHeight = tonumber(bodyHeight) else bodyHeight = 0 end
-
-    local rewardsHeight = rewardFrame:IsShown() and (rewardFrame:GetHeight() + 12) or 0
+    -- reward rows can make the frame height secret too
+    -- local rewardsHeight = rewardFrame:IsShown() and (rewardFrame:GetHeight() + 12) or 0
+    local rewardsHeight = rewardFrame:IsShown() and (Measured(rewardFrame:GetHeight(), 60) + 12) or 0
 
     local totalHeight = BUBBLE_PADDING + titleHeight + bodyHeight + rewardsHeight + BUBBLE_PADDING
     totalHeight = math.max(totalHeight, 80)
@@ -388,7 +394,7 @@ local function PositionRightPanels()
         -- Measure the widest option label
         local maxWidth = 0
         for _, btn in ipairs(activeOptionButtons) do
-            local labelWidth = tonumber(btn.label:GetStringWidth()) or 0
+            local labelWidth = Measured(btn.label:GetStringWidth(), 200)
             local iconWidth = btn.icon:IsShown() and 26 or 0
             local totalW = iconWidth + labelWidth
             if totalW > maxWidth then maxWidth = totalW end
